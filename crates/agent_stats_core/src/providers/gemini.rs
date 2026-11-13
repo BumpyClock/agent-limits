@@ -81,7 +81,15 @@ impl Provider for GeminiProvider {
 
         let claims = extract_claims_from_id_token(credentials.id_token.as_deref());
 
-        let code_assist_status = load_code_assist_status(&access_token).unwrap_or_default();
+        let code_assist_status = load_code_assist_status(&access_token)?;
+
+        if code_assist_status.consumer_unsupported
+            && code_assist_status.paid_tier_name.is_none()
+            && claims.hosted_domain.is_none()
+            && code_assist_status.tier.is_none()
+        {
+            return Err(consumer_shutdown_error());
+        }
 
         let project_id = code_assist_status
             .project_id
@@ -94,10 +102,12 @@ impl Provider for GeminiProvider {
             return Err(provider_error("No quota data returned from Gemini API."));
         }
 
-        let plan = determine_plan(
-            code_assist_status.tier.as_ref(),
-            claims.hosted_domain.as_deref(),
-        );
+        let plan = code_assist_status.paid_tier_name.clone().or_else(|| {
+            determine_plan(
+                code_assist_status.tier.as_ref(),
+                claims.hosted_domain.as_deref(),
+            )
+        });
 
         let usage = build_usage_snapshot(
             &model_quotas,
@@ -230,7 +240,9 @@ fn maybe_refresh_token(
 
     let body = format!(
         "client_id={}&client_secret={}&refresh_token={}&grant_type=refresh_token",
-        client_creds.client_id, client_creds.client_secret, refresh_token
+        urlencoding::encode(&client_creds.client_id),
+        urlencoding::encode(&client_creds.client_secret),
+        urlencoding::encode(refresh_token)
     );
 
     let response = ureq::post(TOKEN_REFRESH_ENDPOINT)
@@ -286,8 +298,7 @@ fn extract_oauth_client_credentials() -> Option<OAuthClientCredentials> {
     let bin_dir = real_path.parent()?;
     let base_dir = bin_dir.parent()?;
 
-    let oauth_subpath =
-        "node_modules/@google/gemini-cli/node_modules/@google/gemini-cli-core/dist/src/code_assist/oauth2.js";
+    let oauth_subpath = "node_modules/@google/gemini-cli/node_modules/@google/gemini-cli-core/dist/src/code_assist/oauth2.js";
     let nix_share_subpath =
         "share/gemini-cli/node_modules/@google/gemini-cli-core/dist/src/code_assist/oauth2.js";
     let oauth_file = "dist/src/code_assist/oauth2.js";
@@ -305,13 +316,39 @@ fn extract_oauth_client_credentials() -> Option<OAuthClientCredentials> {
     ];
 
     for path in &possible_paths {
-        if let Ok(content) = fs::read_to_string(path) {
-            if let Some(creds) = parse_oauth_credentials_from_source(&content) {
-                return Some(creds);
-            }
+        if let Ok(content) = fs::read_to_string(path)
+            && let Some(creds) = parse_oauth_credentials_from_source(&content)
+        {
+            return Some(creds);
         }
     }
 
+    for root in real_path.ancestors().skip(1).take(5) {
+        for relative in [
+            "dist/src/code_assist/oauth2.js",
+            "bundle/gemini.js",
+            "node_modules/@google/gemini-cli-core/dist/src/code_assist/oauth2.js",
+        ] {
+            if let Ok(content) = fs::read_to_string(root.join(relative))
+                && let Some(credentials) = parse_oauth_credentials_from_source(&content)
+            {
+                return Some(credentials);
+            }
+        }
+        if let Ok(entries) = fs::read_dir(root.join("bundle")) {
+            for entry in entries.flatten() {
+                if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "js")
+                    && let Ok(content) = fs::read_to_string(entry.path())
+                    && let Some(credentials) = parse_oauth_credentials_from_source(&content)
+                {
+                    return Some(credentials);
+                }
+            }
+        }
+    }
     None
 }
 
@@ -331,12 +368,10 @@ fn extract_js_string_constant(content: &str, name: &str) -> Option<String> {
     let equals_pos = after_name.find('=')?;
     let after_equals = after_name[equals_pos + 1..].trim_start();
 
-    let (quote_char, after_quote) = if after_equals.starts_with('\'') {
-        ('\'', &after_equals[1..])
-    } else if after_equals.starts_with('"') {
-        ('"', &after_equals[1..])
+    let (quote_char, after_quote) = if let Some(stripped) = after_equals.strip_prefix('\'') {
+        ('\'', stripped)
     } else {
-        return None;
+        ('"', after_equals.strip_prefix('"')?)
     };
 
     let end_pos = after_quote.find(quote_char)?;
@@ -359,6 +394,13 @@ fn update_stored_credentials(refresh_response: &Value, home: &Path) -> Result<()
 
     if let Some(access_token) = refresh_response.get("access_token") {
         json["access_token"] = access_token.clone();
+    }
+    if let Some(refresh_token) = refresh_response
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.trim().is_empty())
+    {
+        json["refresh_token"] = Value::String(refresh_token.to_owned());
     }
     if let Some(expires_in) = refresh_response
         .get("expires_in")
@@ -487,7 +529,9 @@ fn base64_decode_standard(input: &str) -> Option<Vec<u8>> {
 #[derive(Default)]
 struct CodeAssistStatus {
     tier: Option<GeminiTier>,
+    paid_tier_name: Option<String>,
     project_id: Option<String>,
+    consumer_unsupported: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -516,7 +560,11 @@ fn load_code_assist_status(access_token: &str) -> Result<CodeAssistStatus, Provi
         Err(_) => return Ok(CodeAssistStatus::default()),
     };
 
-    let project_id = extract_project_id_from_code_assist(&json);
+    Ok(parse_code_assist_status(&json))
+}
+
+fn parse_code_assist_status(json: &Value) -> CodeAssistStatus {
+    let project_id = extract_project_id_from_code_assist(json);
 
     let tier = json
         .get("currentTier")
@@ -529,7 +577,31 @@ fn load_code_assist_status(access_token: &str) -> Result<CodeAssistStatus, Provi
             _ => None,
         });
 
-    Ok(CodeAssistStatus { tier, project_id })
+    let paid_tier_name = json
+        .pointer("/paidTier/name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(String::from);
+    let consumer_unsupported = json
+        .get("ineligibleTiers")
+        .and_then(Value::as_array)
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                ["reasonCode", "reasonMessage"].iter().any(|key| {
+                    entry
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .is_some_and(consumer_shutdown_signal)
+                })
+            })
+        });
+    CodeAssistStatus {
+        tier,
+        project_id,
+        paid_tier_name,
+        consumer_unsupported,
+    }
 }
 
 fn extract_project_id_from_code_assist(json: &Value) -> Option<String> {
@@ -537,14 +609,13 @@ fn extract_project_id_from_code_assist(json: &Value) -> Option<String> {
 
     let raw = if let Some(project_str) = project_value.as_str() {
         project_str.to_string()
-    } else if let Some(project_obj) = project_value.as_object() {
+    } else {
+        let project_obj = project_value.as_object()?;
         project_obj
             .get("id")
             .or_else(|| project_obj.get("projectId"))
             .and_then(|value| value.as_str())
             .map(String::from)?
-    } else {
-        return None;
     };
 
     let trimmed = raw.trim();
@@ -588,10 +659,10 @@ fn discover_gemini_project_id(access_token: &str) -> Result<Option<String>, Prov
             return Ok(Some(project_id.to_string()));
         }
 
-        if let Some(labels) = project.get("labels").and_then(|value| value.as_object()) {
-            if labels.contains_key("generative-language") {
-                return Ok(Some(project_id.to_string()));
-            }
+        if let Some(labels) = project.get("labels").and_then(|value| value.as_object())
+            && labels.contains_key("generative-language")
+        {
+            return Ok(Some(project_id.to_string()));
         }
     }
 
@@ -648,6 +719,9 @@ fn fetch_quota(
             let body_text = response
                 .into_string()
                 .unwrap_or_else(|_| "<no body>".to_string());
+            if consumer_shutdown_signal(&body_text) {
+                return Err(consumer_shutdown_error());
+            }
             return Err(provider_error(&format!(
                 "Gemini quota API error (HTTP {code}): {body_text}"
             )));
@@ -734,35 +808,43 @@ fn build_usage_snapshot(
 
     let flash_min = model_quotas
         .iter()
-        .filter(|quota| quota.model_id.to_lowercase().contains("flash"))
+        .filter(|quota| {
+            let id = quota.model_id.to_lowercase();
+            id.contains("flash") && !id.contains("flash-lite")
+        })
         .min_by(|a, b| {
             a.percent_left
                 .partial_cmp(&b.percent_left)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-    // Swift reference always creates a primary window (defaults to 0% used if no pro model)
-    let primary = Some(match pro_min {
-        Some(quota) => RateWindow {
-            used_percent: 100.0 - quota.percent_left,
-            window_minutes: Some(1440),
-            resets_at: quota.reset_time,
-            reset_description: quota.reset_description.clone(),
-        },
-        None => RateWindow {
-            used_percent: 0.0,
-            window_minutes: Some(1440),
-            resets_at: None,
-            reset_description: None,
-        },
-    });
-
-    let secondary = flash_min.map(|quota| RateWindow {
+    let primary = pro_min.map(|quota| RateWindow {
+        next_regen_percent: None,
         used_percent: 100.0 - quota.percent_left,
         window_minutes: Some(1440),
         resets_at: quota.reset_time,
         reset_description: quota.reset_description.clone(),
     });
+
+    let secondary = flash_min.map(|quota| RateWindow {
+        next_regen_percent: None,
+        used_percent: 100.0 - quota.percent_left,
+        window_minutes: Some(1440),
+        resets_at: quota.reset_time,
+        reset_description: quota.reset_description.clone(),
+    });
+
+    let tertiary = model_quotas
+        .iter()
+        .filter(|quota| quota.model_id.to_lowercase().contains("flash-lite"))
+        .min_by(|left, right| left.percent_left.total_cmp(&right.percent_left))
+        .map(|quota| RateWindow {
+            next_regen_percent: None,
+            used_percent: 100.0 - quota.percent_left,
+            window_minutes: Some(1440),
+            resets_at: quota.reset_time,
+            reset_description: quota.reset_description.clone(),
+        });
 
     let identity = ProviderIdentitySnapshot {
         provider_id: Some(ProviderId::Gemini.to_string()),
@@ -772,9 +854,12 @@ fn build_usage_snapshot(
     };
 
     UsageSnapshot {
+        details: Vec::new(),
+        data_confidence: Default::default(),
+        extra_rate_windows: None,
         primary,
         secondary,
-        tertiary: None,
+        tertiary,
         provider_cost: None,
         updated_at: now,
         identity: Some(identity),
@@ -854,6 +939,7 @@ fn format_reset_time(iso_string: &str) -> String {
 
 fn provider_error(message: &str) -> ProviderErrorPayload {
     ProviderErrorPayload {
+        retry_after_seconds: None,
         code: 1,
         message: message.to_string(),
         kind: Some("provider".to_string()),
@@ -879,6 +965,24 @@ mod tests {
     use super::*;
 
     // --- Auth type ---
+
+    #[test]
+    fn paid_tier_survives_missing_or_free_current_tier() {
+        for current in [
+            serde_json::Value::Null,
+            serde_json::json!({"id":"free-tier"}),
+        ] {
+            let status = parse_code_assist_status(
+                &serde_json::json!({"currentTier":current,"paidTier":{"name":"  Google AI Ultra  "}}),
+            );
+            assert_eq!(status.paid_tier_name.as_deref(), Some("Google AI Ultra"));
+        }
+        assert!(
+            parse_code_assist_status(&serde_json::json!({"paidTier":{"name":" "}}))
+                .paid_tier_name
+                .is_none()
+        );
+    }
 
     #[test]
     fn test_read_auth_type_missing_settings() {
@@ -1338,9 +1442,7 @@ mod tests {
 
         let snapshot = build_usage_snapshot(&quotas, None, None, now);
 
-        // Primary always exists (Swift parity), defaults to 0% used when no pro model
-        let primary = snapshot.primary.as_ref().expect("primary");
-        assert!(primary.used_percent.abs() < 0.01);
+        assert!(snapshot.primary.is_none());
         assert!(snapshot.secondary.is_some());
 
         let secondary = snapshot.secondary.as_ref().expect("secondary");
@@ -1358,9 +1460,7 @@ mod tests {
         }];
 
         let snapshot = build_usage_snapshot(&quotas, None, None, now);
-        // Primary always exists (Swift parity), defaults to 0% used
-        let primary = snapshot.primary.as_ref().expect("primary");
-        assert!(primary.used_percent.abs() < 0.01);
+        assert!(snapshot.primary.is_none());
         assert!(snapshot.secondary.is_none());
     }
 
@@ -1415,17 +1515,13 @@ mod tests {
     }
 
     #[test]
-    fn test_build_usage_snapshot_empty_quotas_still_has_primary() {
+    fn test_build_usage_snapshot_empty_quotas_has_no_windows() {
         let now = OffsetDateTime::now_utc();
         let quotas: Vec<ModelQuota> = vec![];
 
         let snapshot = build_usage_snapshot(&quotas, Some("user@test.com"), Some("Free"), now);
 
-        let primary = snapshot.primary.as_ref().expect("primary always present");
-        assert!(primary.used_percent.abs() < 0.01);
-        assert_eq!(primary.window_minutes, Some(1440));
-        assert!(primary.resets_at.is_none());
-        assert!(primary.reset_description.is_none());
+        assert!(snapshot.primary.is_none());
         assert!(snapshot.secondary.is_none());
         assert!(snapshot.tertiary.is_none());
 
@@ -1459,7 +1555,7 @@ mod tests {
         const TABLE: &[u8; 64] =
             b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-        let mut output = String::with_capacity((input.len() + 2) / 3 * 4);
+        let mut output = String::with_capacity(input.len().div_ceil(3) * 4);
         let mut i = 0;
 
         while i + 2 < input.len() {
@@ -1490,5 +1586,103 @@ mod tests {
         }
 
         output
+    }
+}
+
+fn consumer_shutdown_signal(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.contains("unsupported_client")
+        || text.contains("ineligibletiererror")
+        || (text.contains("no longer supported") && text.contains("gemini code assist"))
+        || (text.contains("migrate") && text.contains("antigravity") && text.contains("gemini"))
+}
+
+fn consumer_shutdown_error() -> ProviderErrorPayload {
+    provider_error(
+        "Gemini CLI consumer access is no longer supported. Use Antigravity for consumer accounts; paid Code Assist and Workspace accounts can continue using Gemini.",
+    )
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    #[test]
+    fn shutdown_signals_are_explicit() {
+        assert!(consumer_shutdown_signal("UNSUPPORTED_CLIENT"));
+        assert!(consumer_shutdown_signal(
+            "Gemini Code Assist is no longer supported"
+        ));
+        assert!(!consumer_shutdown_signal("permission denied"));
+        let status = parse_code_assist_status(
+            &serde_json::json!({"ineligibleTiers":[{"reasonCode":"UNSUPPORTED_CLIENT"}]}),
+        );
+        assert!(status.consumer_unsupported);
+        assert!(status.tier.is_none());
+    }
+}
+
+#[cfg(test)]
+mod quota_family_tests {
+    use super::*;
+    #[test]
+    fn flash_lite_does_not_reduce_flash_quota() {
+        let quotas = [
+            ModelQuota {
+                model_id: "gemini-flash".into(),
+                percent_left: 80.0,
+                reset_time: None,
+                reset_description: None,
+            },
+            ModelQuota {
+                model_id: "gemini-flash-lite".into(),
+                percent_left: 10.0,
+                reset_time: None,
+                reset_description: None,
+            },
+        ];
+        let snapshot = build_usage_snapshot(&quotas, None, None, OffsetDateTime::UNIX_EPOCH);
+        assert!(snapshot.primary.is_none());
+        assert_eq!(snapshot.secondary.expect("flash").used_percent, 20.0);
+        assert_eq!(snapshot.tertiary.expect("flash lite").used_percent, 90.0);
+    }
+}
+
+#[cfg(test)]
+mod provider_data_state_tests {
+    use super::*;
+
+    #[test]
+    fn refresh_rotation_is_persisted_without_erasing_an_existing_token() {
+        for (rotation, expected) in [
+            (
+                serde_json::json!({"refresh_token":"rotated-fixture"}),
+                "rotated-fixture",
+            ),
+            (serde_json::json!({}), "old-fixture"),
+            (serde_json::json!({"refresh_token":""}), "old-fixture"),
+            (serde_json::json!({"refresh_token":"  "}), "old-fixture"),
+        ] {
+            let directory = tempfile::tempdir().expect("fixture directory");
+            let path = directory.path().join(CREDENTIALS_PATH);
+            fs::create_dir_all(path.parent().expect("parent")).expect("credentials directory");
+            fs::write(
+                &path,
+                r#"{"refresh_token":"old-fixture","access_token":"old-access","other":"retained"}"#,
+            )
+            .expect("fixture");
+            let mut response = serde_json::json!({"access_token":"new-access","expires_in":3600});
+            response
+                .as_object_mut()
+                .expect("response")
+                .extend(rotation.as_object().expect("rotation").clone());
+            update_stored_credentials(&response, directory.path()).expect("update");
+            let saved: Value =
+                serde_json::from_str(&fs::read_to_string(&path).expect("saved file"))
+                    .expect("saved JSON");
+            assert_eq!(saved["refresh_token"], expected);
+            assert_eq!(saved["access_token"], "new-access");
+            assert_eq!(saved["other"], "retained");
+            assert!(saved["expiry_date"].as_f64().is_some());
+        }
     }
 }

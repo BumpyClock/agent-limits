@@ -1,8 +1,10 @@
+use super::{Provider, ProviderFetchContext};
 use crate::config::{ProviderConfig, ProviderSourceMode};
-use crate::models::{ProviderErrorPayload, ProviderIdentitySnapshot, ProviderPayload, RateWindow, UsageSnapshot};
+use crate::models::{
+    ProviderErrorPayload, ProviderIdentitySnapshot, ProviderPayload, RateWindow, UsageSnapshot,
+};
 use crate::provider_metadata::ProviderId;
 use crate::token_storage::{SecureTokenStorage, accounts};
-use super::{Provider, ProviderFetchContext};
 use serde_json::Value;
 use time::OffsetDateTime;
 
@@ -27,13 +29,16 @@ impl Provider for KimiK2Provider {
         match source_mode {
             ProviderSourceMode::Auto | ProviderSourceMode::Api => {}
             _ => {
-                return Err(provider_error("Kimi K2 supports Auto/Api source modes only."));
+                return Err(provider_error(
+                    "Kimi K2 supports Auto/Api source modes only.",
+                ));
             }
         }
 
         let api_key = resolve_token(&context.provider_config)?;
 
         let response = ureq::get(CREDITS_URL)
+            .timeout(std::time::Duration::from_secs(30))
             .set("Authorization", &format!("Bearer {api_key}"))
             .set("Accept", "application/json")
             .call();
@@ -60,8 +65,9 @@ impl Provider for KimiK2Provider {
             .into_string()
             .map_err(|error| provider_error(&format!("Kimi K2 response invalid: {error}")))?;
 
-        let value: Value = serde_json::from_str(&body)
-            .map_err(|error| provider_error(&format!("Failed to parse Kimi K2 response: {error}")))?;
+        let value: Value = serde_json::from_str(&body).map_err(|error| {
+            provider_error(&format!("Failed to parse Kimi K2 response: {error}"))
+        })?;
 
         let summary = parse_summary(&value, header_remaining, context.now)?;
         let usage_snapshot = summary.to_usage_snapshot();
@@ -91,7 +97,7 @@ impl KimiK2Summary {
     fn to_usage_snapshot(&self) -> UsageSnapshot {
         let total = (self.consumed + self.remaining).max(0.0);
         let used_percent = if total > 0.0 {
-            (self.consumed / total * 100.0).max(0.0).min(100.0)
+            (self.consumed / total * 100.0).clamp(0.0, 100.0)
         } else {
             0.0
         };
@@ -99,6 +105,7 @@ impl KimiK2Summary {
         let total_text = format!("{:.0}", total);
 
         let primary = RateWindow {
+            next_regen_percent: None,
             used_percent,
             window_minutes: None,
             resets_at: None,
@@ -117,6 +124,9 @@ impl KimiK2Summary {
         };
 
         UsageSnapshot {
+            details: Vec::new(),
+            data_confidence: Default::default(),
+            extra_rate_windows: None,
             primary: Some(primary),
             secondary: None,
             tertiary: None,
@@ -133,11 +143,12 @@ fn parse_summary(
     now: OffsetDateTime,
 ) -> Result<KimiK2Summary, ProviderErrorPayload> {
     let contexts = build_contexts(value);
-    let consumed = double_value_for_paths(&contexts, &CONSUMED_PATHS).unwrap_or(0.0);
-    let remaining = double_value_for_paths(&contexts, &REMAINING_PATHS)
+    let consumed = double_value_for_paths(&contexts, CONSUMED_PATHS)
+        .ok_or_else(|| provider_error("Kimi K2 response missing consumed credits."))?;
+    let remaining = double_value_for_paths(&contexts, REMAINING_PATHS)
         .or(header_remaining)
-        .unwrap_or(0.0);
-    let updated_at = date_value_for_paths(&contexts, &TIMESTAMP_PATHS).unwrap_or(now);
+        .ok_or_else(|| provider_error("Kimi K2 response missing remaining credits."))?;
+    let updated_at = date_value_for_paths(&contexts, TIMESTAMP_PATHS).unwrap_or(now);
 
     Ok(KimiK2Summary {
         consumed,
@@ -219,10 +230,10 @@ fn build_contexts(value: &Value) -> Vec<&Value> {
 
 fn double_value_for_paths(contexts: &[&Value], paths: &[&[&str]]) -> Option<f64> {
     for path in paths {
-        if let Some(raw) = value_for_path(contexts, path) {
-            if let Some(value) = double_from_value(raw) {
-                return Some(value);
-            }
+        if let Some(raw) = value_for_path(contexts, path)
+            && let Some(value) = double_from_value(raw)
+        {
+            return Some(value);
         }
     }
     None
@@ -230,10 +241,10 @@ fn double_value_for_paths(contexts: &[&Value], paths: &[&[&str]]) -> Option<f64>
 
 fn date_value_for_paths(contexts: &[&Value], paths: &[&[&str]]) -> Option<OffsetDateTime> {
     for path in paths {
-        if let Some(raw) = value_for_path(contexts, path) {
-            if let Some(value) = date_from_value(raw) {
-                return Some(value);
-            }
+        if let Some(raw) = value_for_path(contexts, path)
+            && let Some(value) = date_from_value(raw)
+        {
+            return Some(value);
         }
     }
     None
@@ -293,6 +304,7 @@ fn date_from_numeric(value: f64) -> Option<OffsetDateTime> {
 
 fn provider_error(message: &str) -> ProviderErrorPayload {
     ProviderErrorPayload {
+        retry_after_seconds: None,
         code: 1,
         message: message.to_string(),
         kind: Some("provider".to_string()),
@@ -300,26 +312,6 @@ fn provider_error(message: &str) -> ProviderErrorPayload {
 }
 
 fn resolve_token(config: &ProviderConfig) -> Result<String, ProviderErrorPayload> {
-    // Priority 1: Environment variable
-    if let Ok(env_token) = std::env::var("KIMIK2_API_KEY") {
-        let token = env_token.trim();
-        if !token.is_empty() {
-            return Ok(token.to_string());
-        }
-    }
-
-    // Priority 2: Secure storage
-    let storage = SecureTokenStorage::default();
-    if storage.is_available() {
-        if let Ok(stored_token) = storage.retrieve(accounts::KIMIK2) {
-            let token = stored_token.trim();
-            if !token.is_empty() {
-                return Ok(token.to_string());
-            }
-        }
-    }
-
-    // Priority 3: Config file (fallback)
     if let Some(config_token) = &config.api_key {
         let token = config_token.trim();
         if !token.is_empty() {
@@ -327,5 +319,102 @@ fn resolve_token(config: &ProviderConfig) -> Result<String, ProviderErrorPayload
         }
     }
 
-    Err(provider_error("Missing Kimi K2 API key. Set in config, KIMIK2_API_KEY env var, or store in secure storage."))
+    if let Ok(env_token) = std::env::var("KIMIK2_API_KEY") {
+        let token = env_token.trim();
+        if !token.is_empty() {
+            return Ok(token.to_string());
+        }
+    }
+
+    let storage = SecureTokenStorage::default();
+    if storage.is_available()
+        && let Ok(stored_token) = storage.retrieve(accounts::KIMIK2)
+    {
+        let token = stored_token.trim();
+        if !token.is_empty() {
+            return Ok(token.to_string());
+        }
+    }
+
+    Err(provider_error(
+        "Missing Kimi K2 API key. Set in config, KIMIK2_API_KEY env var, or store in secure storage.",
+    ))
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+    #[test]
+    fn nested_credits_and_header_fallback() {
+        let value = serde_json::json!({"data":{"credits":{"totalCreditsConsumed":"25"}}});
+        let usage = parse_summary(&value, Some(75.0), OffsetDateTime::UNIX_EPOCH)
+            .expect("fixture")
+            .to_usage_snapshot();
+        assert_eq!(usage.primary.expect("credits").used_percent, 25.0);
+    }
+}
+
+#[cfg(test)]
+mod credential_precedence_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_account_overrides_environment() {
+        if std::env::var_os("AGENT_LIMITS_CREDENTIAL_FIXTURE").is_some() {
+            assert_eq!(
+                resolve_token(
+                    &serde_json::from_value::<ProviderConfig>(
+                        serde_json::json!({"id": "kimik2", "apiKey": "selected-account"})
+                    )
+                    .expect("config fixture")
+                )
+                .expect("selected credential"),
+                "selected-account"
+            );
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "providers::kimik2::credential_precedence_tests::explicit_account_overrides_environment"])
+            .env("AGENT_LIMITS_CREDENTIAL_FIXTURE", "1")
+            .env("KIMIK2_API_KEY", "other-account")
+            .status()
+            .expect("run isolated credential fixture");
+        assert!(status.success());
+    }
+}
+
+#[cfg(test)]
+mod provider_data_state_tests {
+    use super::*;
+
+    #[test]
+    fn missing_balances_are_not_known_zero() {
+        for fixture in [
+            serde_json::json!({}),
+            serde_json::json!({"credits_remaining":0}),
+            serde_json::json!({"total_credits_consumed":0}),
+        ] {
+            assert!(parse_summary(&fixture, None, OffsetDateTime::UNIX_EPOCH).is_err());
+        }
+        let usage = parse_summary(
+            &serde_json::json!({"total_credits_consumed":0,"credits_remaining":0}),
+            None,
+            OffsetDateTime::UNIX_EPOCH,
+        )
+        .expect("explicit zeros")
+        .to_usage_snapshot();
+        assert_eq!(usage.primary.expect("credits").used_percent, 0.0);
+    }
+
+    #[test]
+    fn header_balance_fallback_preserves_explicit_zero() {
+        let usage = parse_summary(
+            &serde_json::json!({"total_credits_consumed":25}),
+            Some(0.0),
+            OffsetDateTime::UNIX_EPOCH,
+        )
+        .expect("header balance")
+        .to_usage_snapshot();
+        assert_eq!(usage.primary.expect("credits").used_percent, 100.0);
+    }
 }

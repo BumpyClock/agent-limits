@@ -1,4 +1,5 @@
 use crate::config::ProviderSourceMode;
+use crate::models::CodexCreditLimitSnapshot;
 use crate::models::{
     CreditsSnapshot, ProviderErrorPayload, ProviderIdentitySnapshot, ProviderPayload, RateWindow,
     UsageSnapshot,
@@ -30,7 +31,15 @@ impl Provider for CodexProvider {
         context: &ProviderFetchContext,
     ) -> Result<ProviderPayload, ProviderErrorPayload> {
         let source_mode = context.source_mode();
-        let strategies = resolve_strategies(&source_mode);
+        let strategies = if context.oauth_token_override.is_some()
+            && matches!(
+                source_mode,
+                ProviderSourceMode::Auto | ProviderSourceMode::Oauth
+            ) {
+            vec![CodexStrategy::Oauth]
+        } else {
+            resolve_strategies(&source_mode)
+        };
 
         let mut last_error: Option<ProviderErrorPayload> = None;
 
@@ -39,7 +48,9 @@ impl Provider for CodexProvider {
                 CodexStrategy::Oauth => match fetch_oauth(context) {
                     Ok(payload) => return Ok(payload),
                     Err(error) => {
-                        log::warn!("Codex OAuth strategy failed: {}", error.message);
+                        if error.kind.as_deref() != Some("codex-auth-recoverable") {
+                            return Err(error);
+                        }
                         last_error = Some(error);
                     }
                 },
@@ -54,6 +65,7 @@ impl Provider for CodexProvider {
         }
 
         Err(last_error.unwrap_or_else(|| ProviderErrorPayload {
+            retry_after_seconds: None,
             code: 1,
             message: format!(
                 "No Codex fetch strategy available for source mode '{}'.",
@@ -85,6 +97,7 @@ fn resolve_strategies(source_mode: &ProviderSourceMode) -> Vec<CodexStrategy> {
 
 fn fetch_cli(context: &ProviderFetchContext) -> Result<ProviderPayload, ProviderErrorPayload> {
     let binary = resolve_codex_binary().ok_or_else(|| ProviderErrorPayload {
+        retry_after_seconds: None,
         code: 1,
         message:
             "Codex CLI not found. Install via `npm i -g @openai/codex` (or bun install) and restart."
@@ -93,12 +106,14 @@ fn fetch_cli(context: &ProviderFetchContext) -> Result<ProviderPayload, Provider
     })?;
 
     let raw_output = run_codex_status(&binary).map_err(|message| ProviderErrorPayload {
+        retry_after_seconds: None,
         code: 1,
         message,
         kind: Some("provider".to_string()),
     })?;
 
     let snapshot = parse_cli_status(&raw_output).map_err(|message| ProviderErrorPayload {
+        retry_after_seconds: None,
         code: 1,
         message,
         kind: Some("provider".to_string()),
@@ -107,8 +122,9 @@ fn fetch_cli(context: &ProviderFetchContext) -> Result<ProviderPayload, Provider
     let now = context.now;
 
     let primary = snapshot.five_hour_percent_left.map(|percent_left| {
-        let used_percent = (100 - percent_left).max(0).min(100) as f64;
+        let used_percent = (100 - percent_left).clamp(0, 100) as f64;
         RateWindow {
+            next_regen_percent: None,
             used_percent,
             window_minutes: Some(300),
             resets_at: None,
@@ -117,8 +133,9 @@ fn fetch_cli(context: &ProviderFetchContext) -> Result<ProviderPayload, Provider
     });
 
     let secondary = snapshot.weekly_percent_left.map(|percent_left| {
-        let used_percent = (100 - percent_left).max(0).min(100) as f64;
+        let used_percent = (100 - percent_left).clamp(0, 100) as f64;
         RateWindow {
+            next_regen_percent: None,
             used_percent,
             window_minutes: Some(7 * 24 * 60),
             resets_at: None,
@@ -128,6 +145,9 @@ fn fetch_cli(context: &ProviderFetchContext) -> Result<ProviderPayload, Provider
 
     let usage = if primary.is_some() || secondary.is_some() {
         Some(UsageSnapshot {
+            details: Vec::new(),
+            data_confidence: Default::default(),
+            extra_rate_windows: None,
             primary,
             secondary,
             tertiary: None,
@@ -144,11 +164,13 @@ fn fetch_cli(context: &ProviderFetchContext) -> Result<ProviderPayload, Provider
         None
     };
 
-    let credits = snapshot.credits.map(|remaining| CreditsSnapshot {
-        remaining,
-        events: vec![],
-        updated_at: now,
-    });
+    let credits =
+        (snapshot.credits.is_some() || snapshot.monthly_limit.is_some()).then(|| CreditsSnapshot {
+            codex_credit_limit: snapshot.monthly_limit,
+            remaining: snapshot.credits.unwrap_or(0.0),
+            events: vec![],
+            updated_at: now,
+        });
 
     Ok(ProviderPayload {
         provider: ProviderId::Codex.to_string(),
@@ -177,10 +199,7 @@ fn resolve_codex_binary() -> Option<String> {
     }
 
     // Check common locations where npm/bun globals end up.
-    let common_paths = [
-        "/usr/local/bin/codex",
-        "/opt/homebrew/bin/codex",
-    ];
+    let common_paths = ["/usr/local/bin/codex", "/opt/homebrew/bin/codex"];
     for candidate in common_paths {
         if std::path::Path::new(candidate).is_file() {
             return Some(candidate.to_string());
@@ -193,27 +212,14 @@ fn resolve_codex_binary() -> Option<String> {
 fn run_codex_status(binary: &str) -> Result<String, String> {
     // We invoke codex in read-only + untrusted mode and pipe /status via stdin.
     // The `-s read-only -a untrusted` flags prevent the CLI from executing any code.
-    let result = Command::new(binary)
-        .args(["-s", "read-only", "-a", "untrusted"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn();
-
-    let mut child = result.map_err(|error| format!("Failed to launch codex CLI: {error}"))?;
-
-    if let Some(ref mut stdin) = child.stdin {
-        use std::io::Write;
-        // Send /status followed by newline, then close stdin.
-        let _ = stdin.write_all(b"/status\n");
-        let _ = stdin.flush();
-    }
-    // Drop stdin to signal EOF.
-    drop(child.stdin.take());
-
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("Failed to read codex CLI output: {error}"))?;
+    let mut command = Command::new(binary);
+    command.args(["-s", "read-only", "-a", "untrusted"]);
+    let output = super::process::capture(
+        command,
+        Some(b"/status\n"),
+        std::time::Duration::from_secs(20),
+    )
+    .map_err(|error| format!("Codex CLI: {error}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -233,6 +239,7 @@ fn run_codex_status(binary: &str) -> Result<String, String> {
 }
 
 struct CliStatusSnapshot {
+    monthly_limit: Option<CodexCreditLimitSnapshot>,
     credits: Option<f64>,
     five_hour_percent_left: Option<i32>,
     weekly_percent_left: Option<i32>,
@@ -258,15 +265,22 @@ fn parse_cli_status(raw: &str) -> Result<CliStatusSnapshot, String> {
     }
 
     let credits = parse_credits(&clean);
-    let (five_hour_percent_left, five_hour_reset_description) = parse_limit_line(&clean, "5h limit");
+    let (five_hour_percent_left, five_hour_reset_description) =
+        parse_limit_line(&clean, "5h limit");
     let (weekly_percent_left, weekly_reset_description) = parse_limit_line(&clean, "Weekly limit");
 
-    if credits.is_none() && five_hour_percent_left.is_none() && weekly_percent_left.is_none() {
+    let monthly_limit = parse_monthly_limit(&clean);
+    if credits.is_none()
+        && five_hour_percent_left.is_none()
+        && weekly_percent_left.is_none()
+        && monthly_limit.is_none()
+    {
         let preview: String = clean.chars().take(400).collect();
         return Err(format!("Could not parse Codex status: {preview}"));
     }
 
     Ok(CliStatusSnapshot {
+        monthly_limit,
         credits,
         five_hour_percent_left,
         weekly_percent_left,
@@ -281,6 +295,31 @@ fn strip_ansi_codes(text: &str) -> String {
         Ok(re) => re.replace_all(text, "").to_string(),
         Err(_) => text.to_string(),
     }
+}
+
+fn parse_monthly_limit(text: &str) -> Option<CodexCreditLimitSnapshot> {
+    let line = text
+        .lines()
+        .find(|line| line.to_lowercase().contains("monthly credit limit"))?;
+    let pattern =
+        Regex::new(r"(?i)([0-9][0-9., ]*)\s+of\s+([0-9][0-9., ]*)\s+credits used").ok()?;
+    let captures = pattern.captures(text)?;
+    let used = parse_number_string(captures.get(1)?.as_str())?;
+    let limit = parse_number_string(captures.get(2)?.as_str())?;
+    if limit <= 0.0 {
+        return None;
+    }
+    Some(CodexCreditLimitSnapshot {
+        title: "Monthly credit limit".into(),
+        used,
+        limit,
+        remaining: (limit - used).max(0.0),
+        remaining_percent: parse_percent_left(line)
+            .map(f64::from)
+            .unwrap_or_else(|| (100.0 - used / limit * 100.0).clamp(0.0, 100.0)),
+        resets_at: None,
+        updated_at: OffsetDateTime::now_utc(),
+    })
 }
 
 fn parse_credits(text: &str) -> Option<f64> {
@@ -320,18 +359,11 @@ fn parse_reset_string(line: &str) -> Option<String> {
     let re = Regex::new(r"(?i)resets?\s+(.+)").ok()?;
     let captures = re.captures(line)?;
     let value = captures.get(1)?.as_str().trim().to_string();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn parse_number_string(raw: &str) -> Option<f64> {
-    let mut text = raw
-        .replace('\u{00A0}', "")
-        .replace('\u{202F}', "")
-        .replace(' ', "");
+    let mut text = raw.replace(['\u{00A0}', '\u{202F}', ' '], "");
 
     let has_comma = text.contains(',');
     let has_dot = text.contains('.');
@@ -368,33 +400,38 @@ fn parse_number_string(raw: &str) -> Option<f64> {
 // ---------------------------------------------------------------------------
 
 fn fetch_oauth(context: &ProviderFetchContext) -> Result<ProviderPayload, ProviderErrorPayload> {
-    let mut credentials = load_oauth_credentials().map_err(|message| ProviderErrorPayload {
-        code: 1,
-        message,
-        kind: Some("provider".to_string()),
-    })?;
+    let mut credentials = if context.oauth_token_override.is_some() {
+        credentials_for_context(context.oauth_token_override.as_deref())
+            .map_err(|message| codex_fetch_error(message, false))?
+    } else {
+        let contents = fs::read_to_string(codex_home_dir().join("auth.json")).map_err(|_| {
+            codex_fetch_error(
+                "Codex auth.json unavailable. Run `codex` to log in.".to_string(),
+                true,
+            )
+        })?;
+        let value: serde_json::Value = serde_json::from_str(&contents)
+            .map_err(|_| codex_fetch_error("Invalid Codex auth.json.".to_string(), false))?;
+        let missing_tokens = value
+            .get("tokens")
+            .and_then(|tokens| tokens.get("access_token"))
+            .and_then(|token| token.as_str())
+            .is_none();
+        parse_oauth_credentials(&contents)
+            .map_err(|message| codex_fetch_error(message, missing_tokens))?
+    };
 
     if credentials.needs_refresh && !credentials.refresh_token.is_empty() {
-        match refresh_token(&credentials) {
-            Ok(refreshed) => {
-                if let Err(error) = save_oauth_credentials(&refreshed) {
-                    log::warn!("Failed to save refreshed Codex credentials: {error}");
-                }
-                credentials = refreshed;
+        {
+            let refreshed = refresh_token(&credentials)?;
+            if let Err(error) = save_oauth_credentials(&refreshed) {
+                log::warn!("Failed to save refreshed Codex credentials: {error}");
             }
-            Err(error) => {
-                log::warn!("Codex token refresh failed: {error}");
-                // Continue with the existing (possibly stale) access token; the API call
-                // will fail with 401 if it's truly expired, and we'll surface that error.
-            }
+            credentials = refreshed;
         }
     }
 
-    let usage_response = fetch_usage_api(&credentials).map_err(|message| ProviderErrorPayload {
-        code: 1,
-        message,
-        kind: Some("provider".to_string()),
-    })?;
+    let usage_response = fetch_usage_api(&credentials)?;
 
     let now = context.now;
     let usage = map_oauth_usage(&usage_response, &credentials, now);
@@ -434,16 +471,36 @@ fn codex_home_dir() -> PathBuf {
         .join(".codex")
 }
 
+fn credentials_for_context(override_token: Option<&str>) -> Result<OAuthCredentials, String> {
+    match override_token {
+        Some(token) if token.trim().is_empty() => {
+            Err("Codex OAuth override token is empty.".to_string())
+        }
+        Some(token) => Ok(OAuthCredentials {
+            access_token: token.trim().to_string(),
+            refresh_token: String::new(),
+            id_token: None,
+            account_id: None,
+            needs_refresh: false,
+        }),
+        None => load_oauth_credentials(),
+    }
+}
+
 fn load_oauth_credentials() -> Result<OAuthCredentials, String> {
     let auth_path = codex_home_dir().join("auth.json");
     if !auth_path.exists() {
         return Err("Codex auth.json not found. Run `codex` to log in.".to_string());
     }
 
-    let contents =
-        fs::read_to_string(&auth_path).map_err(|error| format!("Failed to read auth.json: {error}"))?;
+    let contents = fs::read_to_string(&auth_path)
+        .map_err(|error| format!("Failed to read auth.json: {error}"))?;
 
-    let json: serde_json::Value = serde_json::from_str(&contents)
+    parse_oauth_credentials(&contents)
+}
+
+fn parse_oauth_credentials(contents: &str) -> Result<OAuthCredentials, String> {
+    let json: serde_json::Value = serde_json::from_str(contents)
         .map_err(|error| format!("Failed to parse auth.json: {error}"))?;
 
     // Legacy: OPENAI_API_KEY as a top-level field.
@@ -468,24 +525,28 @@ fn load_oauth_credentials() -> Result<OAuthCredentials, String> {
 
     let access_token = tokens
         .get("access_token")
+        .or_else(|| tokens.get("accessToken"))
         .and_then(|value| value.as_str())
-        .map(|value| value.to_string())
+        .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .ok_or("Codex auth.json: missing access_token.")?;
 
     let refresh_token = tokens
         .get("refresh_token")
+        .or_else(|| tokens.get("refreshToken"))
         .and_then(|value| value.as_str())
         .map(|value| value.to_string())
         .unwrap_or_default();
 
     let id_token = tokens
         .get("id_token")
+        .or_else(|| tokens.get("idToken"))
         .and_then(|value| value.as_str())
         .map(|value| value.to_string());
 
     let account_id = tokens
         .get("account_id")
+        .or_else(|| tokens.get("accountId"))
         .and_then(|value| value.as_str())
         .map(|value| value.to_string());
 
@@ -501,6 +562,20 @@ fn load_oauth_credentials() -> Result<OAuthCredentials, String> {
 }
 
 fn compute_needs_refresh(json: &serde_json::Value) -> bool {
+    if let Some(expiration) = json
+        .get("tokens")
+        .and_then(|tokens| {
+            tokens
+                .get("access_token")
+                .or_else(|| tokens.get("accessToken"))
+        })
+        .and_then(|token| token.as_str())
+        .and_then(parse_jwt_payload)
+        .and_then(|payload| payload.get("exp").and_then(|value| value.as_i64()))
+    {
+        return expiration <= OffsetDateTime::now_utc().unix_timestamp() + 300;
+    }
+
     let last_refresh_str = match json.get("last_refresh").and_then(|value| value.as_str()) {
         Some(value) => value,
         None => return true,
@@ -581,7 +656,7 @@ fn save_oauth_credentials(credentials: &OAuthCredentials) -> Result<(), String> 
 const REFRESH_ENDPOINT: &str = "https://auth.openai.com/oauth/token";
 const OAUTH_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
-fn refresh_token(credentials: &OAuthCredentials) -> Result<OAuthCredentials, String> {
+fn refresh_token(credentials: &OAuthCredentials) -> Result<OAuthCredentials, ProviderErrorPayload> {
     if credentials.refresh_token.is_empty() {
         return Ok(OAuthCredentials {
             access_token: credentials.access_token.clone(),
@@ -607,9 +682,7 @@ fn refresh_token(credentials: &OAuthCredentials) -> Result<OAuthCredentials, Str
     let response = match response {
         Ok(response) => response,
         Err(ureq::Error::Status(401, response)) => {
-            let body = response
-                .into_string()
-                .unwrap_or_else(|_| String::new());
+            let body = response.into_string().unwrap_or_else(|_| String::new());
             let error_code = extract_refresh_error_code(&body);
             let message = match error_code.as_deref() {
                 Some("refresh_token_expired") => {
@@ -623,28 +696,35 @@ fn refresh_token(credentials: &OAuthCredentials) -> Result<OAuthCredentials, Str
                 }
                 _ => "Refresh token expired. Please run `codex` to log in again.",
             };
-            return Err(message.to_string());
+            return Err(codex_fetch_error(message.to_string(), true));
         }
         Err(ureq::Error::Status(code, response)) => {
-            let body = response
-                .into_string()
-                .unwrap_or_else(|_| String::new());
-            return Err(format!("Token refresh failed (HTTP {code}): {body}"));
+            drop(response);
+            return Err(codex_fetch_error(
+                format!("Token refresh failed (HTTP {code})."),
+                false,
+            ));
         }
         Err(error) => {
-            return Err(format!("Network error during token refresh: {error}"));
+            return Err(codex_fetch_error(
+                format!("Network error during token refresh: {error}"),
+                false,
+            ));
         }
     };
 
     let json: serde_json::Value = response
         .into_json()
-        .map_err(|error| format!("Invalid refresh response JSON: {error}"))?;
+        .map_err(|_| codex_fetch_error("Invalid refresh response JSON.".to_string(), false))?;
 
     let new_access_token = json
         .get("access_token")
         .and_then(|value| value.as_str())
         .map(|value| value.to_string())
-        .unwrap_or_else(|| credentials.access_token.clone());
+        .filter(|token| !token.trim().is_empty())
+        .ok_or_else(|| {
+            codex_fetch_error("Refresh response missing access token.".to_string(), false)
+        })?;
 
     let new_refresh_token = json
         .get("refresh_token")
@@ -752,10 +832,10 @@ fn resolve_usage_url() -> String {
 }
 
 fn resolve_chatgpt_base_url() -> String {
-    if let Some(contents) = load_codex_config_toml() {
-        if let Some(url) = parse_chatgpt_base_url_from_toml(&contents) {
-            return url;
-        }
+    if let Some(contents) = load_codex_config_toml()
+        && let Some(url) = parse_chatgpt_base_url_from_toml(&contents)
+    {
+        return url;
     }
     DEFAULT_CHATGPT_BASE_URL.to_string()
 }
@@ -793,7 +873,25 @@ fn parse_chatgpt_base_url_from_toml(contents: &str) -> Option<String> {
     }
 }
 
-fn fetch_usage_api(credentials: &OAuthCredentials) -> Result<CodexUsageResponse, String> {
+fn codex_fetch_error(message: String, recoverable: bool) -> ProviderErrorPayload {
+    ProviderErrorPayload {
+        retry_after_seconds: None,
+        code: 1,
+        message,
+        kind: Some(
+            if recoverable {
+                "codex-auth-recoverable"
+            } else {
+                "provider"
+            }
+            .to_string(),
+        ),
+    }
+}
+
+fn fetch_usage_api(
+    credentials: &OAuthCredentials,
+) -> Result<CodexUsageResponse, ProviderErrorPayload> {
     let url = resolve_usage_url();
 
     let mut request = ureq::get(&url)
@@ -805,32 +903,31 @@ fn fetch_usage_api(credentials: &OAuthCredentials) -> Result<CodexUsageResponse,
         .set("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(30));
 
-    if let Some(ref account_id) = credentials.account_id {
-        if !account_id.is_empty() {
-            request = request.set("ChatGPT-Account-Id", account_id);
-        }
+    if let Some(ref account_id) = credentials.account_id
+        && !account_id.is_empty()
+    {
+        request = request.set("ChatGPT-Account-Id", account_id);
     }
 
     let response = match request.call() {
         Ok(response) => response,
-        Err(ureq::Error::Status(code, response)) => {
-            let body = response
-                .into_string()
-                .unwrap_or_else(|_| "<no body>".to_string());
-            if code == 401 || code == 403 {
-                return Err(
-                    "Codex OAuth token expired or invalid. Run `codex` to re-authenticate."
-                        .to_string(),
-                );
-            }
-            return Err(format!("Codex API error (HTTP {code}): {body}"));
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(codex_fetch_error(
+                format!("Codex usage API returned HTTP {code}."),
+                code == 401 || code == 403,
+            ));
         }
-        Err(error) => return Err(format!("Network error fetching Codex usage: {error}")),
+        Err(_) => {
+            return Err(codex_fetch_error(
+                "Network error fetching Codex usage.".to_string(),
+                false,
+            ));
+        }
     };
 
-    let usage: CodexUsageResponse = response
-        .into_json()
-        .map_err(|error| format!("Invalid response from Codex usage API: {error}"))?;
+    let usage: CodexUsageResponse = response.into_json().map_err(|_| {
+        codex_fetch_error("Invalid response from Codex usage API.".to_string(), false)
+    })?;
 
     Ok(usage)
 }
@@ -844,13 +941,26 @@ fn map_oauth_usage(
         .rate_limit
         .as_ref()
         .and_then(|rate_limit| rate_limit.primary_window.as_ref())
-        .map(|window| make_rate_window(window));
+        .map(make_rate_window);
 
     let secondary = response
         .rate_limit
         .as_ref()
         .and_then(|rate_limit| rate_limit.secondary_window.as_ref())
-        .map(|window| make_rate_window(window));
+        .map(make_rate_window);
+
+    let (primary, secondary) = match (primary, secondary) {
+        (Some(primary), Some(secondary))
+            if primary.window_minutes == Some(10080) && secondary.window_minutes != Some(10080) =>
+        {
+            (Some(secondary), Some(primary))
+        }
+        (Some(primary), None) if primary.window_minutes == Some(10080) => (None, Some(primary)),
+        (None, Some(secondary)) if secondary.window_minutes != Some(10080) => {
+            (Some(secondary), None)
+        }
+        windows => windows,
+    };
 
     let account_email = resolve_account_email(credentials);
     let plan = resolve_plan(response, credentials);
@@ -863,12 +973,10 @@ fn map_oauth_usage(
     };
 
     UsageSnapshot {
-        primary: primary.or(Some(RateWindow {
-            used_percent: 0.0,
-            window_minutes: None,
-            resets_at: None,
-            reset_description: None,
-        })),
+        details: Vec::new(),
+        data_confidence: Default::default(),
+        extra_rate_windows: None,
+        primary,
         secondary,
         tertiary: None,
         provider_cost: None,
@@ -877,10 +985,14 @@ fn map_oauth_usage(
     }
 }
 
-fn map_oauth_credits(response: &CodexUsageResponse, now: OffsetDateTime) -> Option<CreditsSnapshot> {
+fn map_oauth_credits(
+    response: &CodexUsageResponse,
+    now: OffsetDateTime,
+) -> Option<CreditsSnapshot> {
     let credit_details = response.credits.as_ref()?;
     let balance = credit_details.balance.as_ref()?.as_f64()?;
     Some(CreditsSnapshot {
+        codex_credit_limit: None,
         remaining: balance,
         events: vec![],
         updated_at: now,
@@ -889,8 +1001,9 @@ fn map_oauth_credits(response: &CodexUsageResponse, now: OffsetDateTime) -> Opti
 
 fn make_rate_window(window: &WindowSnapshot) -> RateWindow {
     let reset_date = OffsetDateTime::from_unix_timestamp(window.reset_at).ok();
-    let reset_description = reset_date.map(|date| format_reset_description(date));
+    let reset_description = reset_date.map(format_reset_description);
     RateWindow {
+        next_regen_percent: None,
         used_percent: window.used_percent as f64,
         window_minutes: Some(window.limit_window_seconds / 60),
         resets_at: reset_date,
@@ -947,10 +1060,10 @@ fn resolve_account_email(credentials: &OAuthCredentials) -> Option<String> {
 }
 
 fn resolve_plan(response: &CodexUsageResponse, credentials: &OAuthCredentials) -> Option<String> {
-    if let Some(ref plan) = response.plan_type {
-        if !plan.is_empty() {
-            return Some(plan.clone());
-        }
+    if let Some(ref plan) = response.plan_type
+        && !plan.is_empty()
+    {
+        return Some(plan.clone());
     }
 
     let id_token = credentials.id_token.as_ref()?;
@@ -1001,8 +1114,7 @@ fn base64_url_decode(input: &str) -> Option<Vec<u8>> {
 }
 
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
     let mut lookup = [255u8; 256];
     for (index, &byte) in TABLE.iter().enumerate() {
@@ -1058,7 +1170,135 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn status_fixture_receives_read_only_flags_and_status_input() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().expect("directory");
+        let binary = directory.path().join("codex-fixture");
+        std::fs::write(&binary, "#!/bin/sh\n[ \"$*\" = '-s read-only -a untrusted' ] || exit 1\nread line\n[ \"$line\" = /status ] || exit 2\nprintf 'stdout-status'\nprintf 'stderr-status' >&2\nexit 7\n").expect("fixture");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
+            .expect("executable");
+        let output = run_codex_status(binary.to_str().expect("path")).expect("status output");
+        assert_eq!(output, "stdout-status\nstderr-status");
+    }
+
+    #[test]
+    fn explicit_oauth_token_does_not_inherit_local_owner() {
+        let credentials = credentials_for_context(Some(" fixture-token ")).expect("override");
+        assert_eq!(credentials.access_token, "fixture-token");
+        assert!(credentials.account_id.is_none());
+        assert!(credentials.id_token.is_none());
+        assert!(credentials.refresh_token.is_empty());
+        assert!(credentials_for_context(Some(" ")).is_err());
+    }
+
+    #[test]
+    fn monthly_limit_is_independent_of_purchased_credits() {
+        for purchased in ["", "Credits: 123\n"] {
+            let status = parse_cli_status(&format!(
+                "{purchased}Monthly credit limit: 75% left\n250 of 1,000 credits used"
+            ))
+            .expect("fixture");
+            assert_eq!(
+                status.credits,
+                if purchased.is_empty() {
+                    None
+                } else {
+                    Some(123.0)
+                }
+            );
+            let limit = status.monthly_limit.expect("monthly");
+            assert_eq!(limit.used, 250.0);
+            assert_eq!(limit.limit, 1000.0);
+            assert_eq!(limit.remaining, 750.0);
+            assert_eq!(limit.remaining_percent, 75.0);
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn expired_jwt_overrides_recent_refresh_timestamp() {
+        let payload = simple_base64_encode(br#"{"exp":1}"#);
+        let json = serde_json::json!({
+            "tokens": {"access_token": format!("header.{payload}.signature")},
+            "last_refresh": "2099-01-01T00:00:00Z"
+        });
+        assert!(compute_needs_refresh(&json));
+    }
+
+    #[test]
+    fn credential_discovery_prefers_api_key_and_accepts_camel_case() {
+        let credentials = parse_oauth_credentials(r#"{"OPENAI_API_KEY":"fixture-key","tokens":{"accessToken":"fixture-access","refreshToken":"fixture-refresh","accountId":"fixture-account"}} "#).expect("fixture");
+        assert_eq!(credentials.access_token, "fixture-key");
+        let credentials = parse_oauth_credentials(r#"{"tokens":{"accessToken":"fixture-access","refreshToken":"fixture-refresh","accountId":"fixture-account"}}"#).expect("fixture");
+        assert_eq!(credentials.account_id.as_deref(), Some("fixture-account"));
+        assert!(credentials.needs_refresh);
+        assert!(parse_oauth_credentials(r#"{"tokens":{"access_token":"   "}}"#).is_err());
+        assert!(parse_oauth_credentials("{").is_err());
+    }
+
+    #[test]
+    fn auto_source_falls_back_to_cli_but_explicit_oauth_does_not() {
+        assert!(matches!(
+            resolve_strategies(&ProviderSourceMode::Auto).as_slice(),
+            [CodexStrategy::Oauth, CodexStrategy::Cli]
+        ));
+        assert!(matches!(
+            resolve_strategies(&ProviderSourceMode::Oauth).as_slice(),
+            [CodexStrategy::Oauth]
+        ));
+    }
+
+    #[test]
+    fn oauth_windows_follow_duration_and_preserve_missing_session() {
+        let credentials = OAuthCredentials {
+            access_token: String::new(),
+            refresh_token: String::new(),
+            id_token: None,
+            account_id: None,
+            needs_refresh: false,
+        };
+        for (windows, expected_primary, expected_secondary) in [
+            (
+                r#"{"primary_window":{"used_percent":42,"reset_at":1800000000,"limit_window_seconds":604800}}"#,
+                None,
+                Some(42.0),
+            ),
+            (
+                r#"{"secondary_window":{"used_percent":12,"reset_at":1800000000,"limit_window_seconds":18000}}"#,
+                Some(12.0),
+                None,
+            ),
+            (
+                r#"{"primary_window":{"used_percent":42,"reset_at":1800000000,"limit_window_seconds":604800},"secondary_window":{"used_percent":12,"reset_at":1800000000,"limit_window_seconds":18000}}"#,
+                Some(12.0),
+                Some(42.0),
+            ),
+            ("{}", None, None),
+        ] {
+            let response: CodexUsageResponse = serde_json::from_value(serde_json::json!({
+                "rate_limit": serde_json::from_str::<serde_json::Value>(windows).expect("fixture")
+            }))
+            .expect("usage fixture");
+            let usage = map_oauth_usage(&response, &credentials, OffsetDateTime::UNIX_EPOCH);
+            assert_eq!(
+                usage.primary.as_ref().map(|window| window.used_percent),
+                expected_primary
+            );
+            assert_eq!(
+                usage.secondary.as_ref().map(|window| window.used_percent),
+                expected_secondary
+            );
+            for window in usage.primary.iter().chain(usage.secondary.iter()) {
+                assert_eq!(
+                    window.resets_at.map(|date| date.unix_timestamp()),
+                    Some(1800000000)
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_strip_ansi_codes() {
@@ -1103,10 +1343,7 @@ mod tests {
     #[test]
     fn test_parse_reset_string() {
         let line = "5h limit - 85% left resets in 3h 42m";
-        assert_eq!(
-            parse_reset_string(line),
-            Some("in 3h 42m".to_string())
-        );
+        assert_eq!(parse_reset_string(line), Some("in 3h 42m".to_string()));
     }
 
     #[test]
@@ -1150,10 +1387,12 @@ mod tests {
         let text = "Update available for codex\nPlease update to continue";
         let result = parse_cli_status(text);
         assert!(result.is_err());
-        assert!(result
-            .err()
-            .expect("should be error")
-            .contains("update needed"));
+        assert!(
+            result
+                .err()
+                .expect("should be error")
+                .contains("update needed")
+        );
     }
 
     #[test]
@@ -1175,7 +1414,10 @@ mod tests {
     fn test_base64_url_decode() {
         let encoded = "SGVsbG8gV29ybGQ"; // "Hello World"
         let decoded = base64_url_decode(encoded).expect("should decode");
-        assert_eq!(String::from_utf8(decoded).expect("valid utf8"), "Hello World");
+        assert_eq!(
+            String::from_utf8(decoded).expect("valid utf8"),
+            "Hello World"
+        );
     }
 
     #[test]
@@ -1214,8 +1456,16 @@ mod tests {
         let mut index = 0;
         while index < data.len() {
             let a = data[index];
-            let b = if index + 1 < data.len() { data[index + 1] } else { 0 };
-            let c = if index + 2 < data.len() { data[index + 2] } else { 0 };
+            let b = if index + 1 < data.len() {
+                data[index + 1]
+            } else {
+                0
+            };
+            let c = if index + 2 < data.len() {
+                data[index + 2]
+            } else {
+                0
+            };
 
             result.push(TABLE[(a >> 2) as usize] as char);
             result.push(TABLE[((a & 0x03) << 4 | b >> 4) as usize] as char);
@@ -1234,7 +1484,8 @@ mod tests {
 
     #[test]
     fn test_format_reset_description() {
-        let future = OffsetDateTime::now_utc() + time::Duration::hours(2) + time::Duration::minutes(30);
+        let future =
+            OffsetDateTime::now_utc() + time::Duration::hours(2) + time::Duration::minutes(30);
         let description = format_reset_description(future);
         assert!(description.contains("resets in"));
         assert!(description.contains("2h"));

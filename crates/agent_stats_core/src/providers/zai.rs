@@ -1,32 +1,14 @@
+use super::{Provider, ProviderFetchContext};
 use crate::config::{ProviderConfig, ProviderSourceMode};
-use crate::models::{ProviderErrorPayload, ProviderIdentitySnapshot, ProviderPayload, RateWindow, UsageSnapshot};
+use crate::models::{
+    ProviderErrorPayload, ProviderIdentitySnapshot, ProviderPayload, RateWindow, UsageSnapshot,
+};
 use crate::provider_metadata::ProviderId;
 use crate::token_storage::{SecureTokenStorage, accounts};
-use super::{Provider, ProviderFetchContext};
 use serde::Deserialize;
 use time::OffsetDateTime;
 
 fn resolve_token(config: &ProviderConfig) -> Result<String, ProviderErrorPayload> {
-    // Priority 1: Environment variable
-    if let Ok(env_token) = std::env::var("Z_AI_API_KEY") {
-        let token = clean_string(&env_token);
-        if !token.is_empty() {
-            return Ok(token);
-        }
-    }
-
-    // Priority 2: Secure storage
-    let storage = SecureTokenStorage::default();
-    if storage.is_available() {
-        if let Ok(stored_token) = storage.retrieve(accounts::ZAI) {
-            let token = clean_string(&stored_token);
-            if !token.is_empty() {
-                return Ok(token);
-            }
-        }
-    }
-
-    // Priority 3: Config file (fallback)
     if let Some(config_token) = &config.api_key {
         let token = clean_string(config_token);
         if !token.is_empty() {
@@ -34,7 +16,25 @@ fn resolve_token(config: &ProviderConfig) -> Result<String, ProviderErrorPayload
         }
     }
 
+    if let Ok(env_token) = std::env::var("Z_AI_API_KEY") {
+        let token = clean_string(&env_token);
+        if !token.is_empty() {
+            return Ok(token);
+        }
+    }
+
+    let storage = SecureTokenStorage::default();
+    if storage.is_available()
+        && let Ok(stored_token) = storage.retrieve(accounts::ZAI)
+    {
+        let token = clean_string(&stored_token);
+        if !token.is_empty() {
+            return Ok(token);
+        }
+    }
+
     Err(ProviderErrorPayload {
+        retry_after_seconds: None,
         code: 1,
         message: "z.ai API key missing. Set apiKey in config, Z_AI_API_KEY env var, or store in secure storage.".to_string(),
         kind: Some("provider".to_string()),
@@ -52,12 +52,16 @@ impl Provider for ZaiProvider {
         "z.ai"
     }
 
-    fn fetch(&self, context: &ProviderFetchContext) -> Result<ProviderPayload, ProviderErrorPayload> {
+    fn fetch(
+        &self,
+        context: &ProviderFetchContext,
+    ) -> Result<ProviderPayload, ProviderErrorPayload> {
         let source_mode = context.source_mode();
         match source_mode {
             ProviderSourceMode::Auto | ProviderSourceMode::Api => {}
             _ => {
                 return Err(ProviderErrorPayload {
+                    retry_after_seconds: None,
                     code: 1,
                     message: "z.ai only supports API-based access.".to_string(),
                     kind: Some("provider".to_string()),
@@ -78,6 +82,7 @@ impl Provider for ZaiProvider {
 
         let snapshot = fetch_usage(&api_key, &quota_url, context.now).map_err(|error| {
             ProviderErrorPayload {
+                retry_after_seconds: None,
                 code: 1,
                 message: error,
                 kind: Some("provider".to_string()),
@@ -127,11 +132,18 @@ impl ZaiRegion {
 const QUOTA_API_PATH: &str = "api/monitor/usage/quota/limit";
 
 fn resolve_quota_url(region: ZaiRegion) -> String {
-    if let Some(full_url) = env_cleaned("Z_AI_QUOTA_URL") {
+    resolve_quota_url_with(region, env_cleaned)
+}
+
+fn resolve_quota_url_with(
+    region: ZaiRegion,
+    environment: impl Fn(&str) -> Option<String>,
+) -> String {
+    if let Some(full_url) = environment("Z_AI_QUOTA_URL") {
         return ensure_url_scheme(&full_url);
     }
 
-    if let Some(host) = env_cleaned("Z_AI_API_HOST") {
+    if let Some(host) = environment("Z_AI_API_HOST") {
         let base = ensure_url_scheme(&host);
         let base = base.trim_end_matches('/');
         return format!("{base}/{QUOTA_API_PATH}");
@@ -152,7 +164,11 @@ fn ensure_url_scheme(value: &str) -> String {
 fn env_cleaned(key: &str) -> Option<String> {
     let value = std::env::var(key).ok()?;
     let cleaned = clean_string(&value);
-    if cleaned.is_empty() { None } else { Some(cleaned) }
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
 }
 
 fn clean_string(raw: &str) -> String {
@@ -205,11 +221,16 @@ struct ZaiQuotaData {
 
 impl ZaiQuotaData {
     fn resolved_plan_name(&self) -> Option<String> {
-        [&self.plan_name, &self.plan, &self.plan_type, &self.package_name]
-            .iter()
-            .filter_map(|field| field.as_ref())
-            .map(|value| value.trim().to_string())
-            .find(|value| !value.is_empty())
+        [
+            &self.plan_name,
+            &self.plan,
+            &self.plan_type,
+            &self.package_name,
+        ]
+        .iter()
+        .filter_map(|field| field.as_ref())
+        .map(|value| value.trim().to_string())
+        .find(|value| !value.is_empty())
     }
 }
 
@@ -225,11 +246,11 @@ struct ZaiLimitRaw {
     #[serde(default)]
     usage: i64,
     #[serde(default)]
-    current_value: i64,
+    current_value: Option<i64>,
     #[serde(default)]
-    remaining: i64,
+    remaining: Option<i64>,
     #[serde(default)]
-    percentage: f64,
+    percentage: Option<f64>,
     next_reset_time: Option<i64>,
 }
 
@@ -247,6 +268,7 @@ enum ZaiLimitUnit {
     Days,
     Hours,
     Minutes,
+    Weeks,
 }
 
 impl ZaiLimitUnit {
@@ -255,6 +277,7 @@ impl ZaiLimitUnit {
             1 => ZaiLimitUnit::Days,
             3 => ZaiLimitUnit::Hours,
             5 => ZaiLimitUnit::Minutes,
+            6 => ZaiLimitUnit::Weeks,
             _ => ZaiLimitUnit::Unknown,
         }
     }
@@ -262,6 +285,7 @@ impl ZaiLimitUnit {
     fn label(self) -> Option<&'static str> {
         match self {
             ZaiLimitUnit::Minutes => Some("minute"),
+            ZaiLimitUnit::Weeks => Some("week"),
             ZaiLimitUnit::Hours => Some("hour"),
             ZaiLimitUnit::Days => Some("day"),
             ZaiLimitUnit::Unknown => None,
@@ -275,8 +299,8 @@ struct ZaiLimitEntry {
     unit: ZaiLimitUnit,
     number: i64,
     usage: i64,
-    remaining: i64,
-    current_value: i64,
+    remaining: Option<i64>,
+    current_value: Option<i64>,
     percentage: f64,
     next_reset_time: Option<OffsetDateTime>,
 }
@@ -284,7 +308,7 @@ struct ZaiLimitEntry {
 impl ZaiLimitEntry {
     fn from_raw(raw: &ZaiLimitRaw) -> Option<Self> {
         let limit_type = match raw.limit_type.as_str() {
-            "TOKENS_LIMIT" => ZaiLimitType::TokensLimit,
+            "TOKENS_LIMIT" | "CREDIT_LIMIT" => ZaiLimitType::TokensLimit,
             "TIME_LIMIT" => ZaiLimitType::TimeLimit,
             _ => return None,
         };
@@ -296,16 +320,20 @@ impl ZaiLimitEntry {
             OffsetDateTime::from_unix_timestamp(seconds).ok()
         });
 
-        Some(ZaiLimitEntry {
+        let entry = ZaiLimitEntry {
             limit_type,
             unit,
             number: raw.number,
             usage: raw.usage,
             remaining: raw.remaining,
             current_value: raw.current_value,
-            percentage: raw.percentage,
+            percentage: raw.percentage.unwrap_or(0.0),
             next_reset_time,
-        })
+        };
+        if entry.computed_used_percent().is_none() && raw.percentage.is_none() {
+            return None;
+        }
+        Some(entry)
     }
 
     fn used_percent(&self) -> f64 {
@@ -324,8 +352,14 @@ impl ZaiLimitEntry {
             return None;
         }
 
-        let used_from_remaining = limit - self.remaining;
-        let used = used_from_remaining.max(self.current_value).clamp(0, limit);
+        let used_from_remaining = self
+            .remaining
+            .map(|remaining| limit.saturating_sub(remaining));
+        let used = match (used_from_remaining, self.current_value) {
+            (Some(remaining), Some(current)) => remaining.max(current),
+            (remaining, current) => remaining.or(current)?,
+        }
+        .clamp(0, limit);
         let percent = (used as f64 / limit as f64) * 100.0;
         Some(percent.clamp(0.0, 100.0))
     }
@@ -336,8 +370,9 @@ impl ZaiLimitEntry {
         }
         match self.unit {
             ZaiLimitUnit::Minutes => Some(self.number),
-            ZaiLimitUnit::Hours => Some(self.number * 60),
-            ZaiLimitUnit::Days => Some(self.number * 24 * 60),
+            ZaiLimitUnit::Hours => self.number.checked_mul(60),
+            ZaiLimitUnit::Weeks => self.number.checked_mul(10080),
+            ZaiLimitUnit::Days => self.number.checked_mul(1440),
             ZaiLimitUnit::Unknown => None,
         }
     }
@@ -356,7 +391,8 @@ impl ZaiLimitEntry {
     }
 
     fn window_label(&self) -> Option<String> {
-        self.window_description().map(|description| format!("{description} window"))
+        self.window_description()
+            .map(|description| format!("{description} window"))
     }
 
     fn reset_description(&self) -> Option<String> {
@@ -371,6 +407,7 @@ impl ZaiLimitEntry {
 
     fn to_rate_window(&self) -> RateWindow {
         RateWindow {
+            next_regen_percent: None,
             used_percent: self.used_percent(),
             window_minutes: if self.limit_type == ZaiLimitType::TokensLimit {
                 self.window_minutes()
@@ -388,14 +425,21 @@ impl ZaiLimitEntry {
 struct ZaiUsageSnapshot {
     token_limit: Option<ZaiLimitEntry>,
     time_limit: Option<ZaiLimitEntry>,
+    session_limit: Option<ZaiLimitEntry>,
     plan_name: Option<String>,
     updated_at: OffsetDateTime,
 }
 
 impl ZaiUsageSnapshot {
     fn to_usage_snapshot(&self) -> UsageSnapshot {
-        let primary_entry = self.token_limit.as_ref().or(self.time_limit.as_ref());
-        let secondary_entry = if self.token_limit.is_some() && self.time_limit.is_some() {
+        let primary_entry = self
+            .session_limit
+            .as_ref()
+            .or(self.token_limit.as_ref())
+            .or(self.time_limit.as_ref());
+        let secondary_entry = if self.session_limit.is_some() {
+            self.token_limit.as_ref()
+        } else if self.token_limit.is_some() && self.time_limit.is_some() {
             self.time_limit.as_ref()
         } else {
             None
@@ -418,9 +462,16 @@ impl ZaiUsageSnapshot {
         };
 
         UsageSnapshot {
+            details: Vec::new(),
+            data_confidence: Default::default(),
+            extra_rate_windows: None,
             primary,
             secondary,
-            tertiary: None,
+            tertiary: self
+                .session_limit
+                .as_ref()
+                .and(self.time_limit.as_ref())
+                .map(|entry| entry.to_rate_window()),
             provider_cost: None,
             updated_at: self.updated_at,
             identity: Some(identity),
@@ -430,8 +481,13 @@ impl ZaiUsageSnapshot {
 
 // --- Fetching ---
 
-fn fetch_usage(api_key: &str, quota_url: &str, now: OffsetDateTime) -> Result<ZaiUsageSnapshot, String> {
+fn fetch_usage(
+    api_key: &str,
+    quota_url: &str,
+    now: OffsetDateTime,
+) -> Result<ZaiUsageSnapshot, String> {
     let response = ureq::get(quota_url)
+        .timeout(std::time::Duration::from_secs(30))
         .set("authorization", &format!("Bearer {api_key}"))
         .set("accept", "application/json")
         .call();
@@ -457,7 +513,10 @@ fn fetch_usage(api_key: &str, quota_url: &str, now: OffsetDateTime) -> Result<Za
     parse_usage_snapshot(body, now)
 }
 
-fn parse_usage_snapshot(value: serde_json::Value, now: OffsetDateTime) -> Result<ZaiUsageSnapshot, String> {
+fn parse_usage_snapshot(
+    value: serde_json::Value,
+    now: OffsetDateTime,
+) -> Result<ZaiUsageSnapshot, String> {
     let api_response: ZaiQuotaResponse = serde_json::from_value(value)
         .map_err(|error| format!("Failed to decode z.ai response: {error}"))?;
 
@@ -471,23 +530,28 @@ fn parse_usage_snapshot(value: serde_json::Value, now: OffsetDateTime) -> Result
 
     let plan_name = data.resolved_plan_name();
 
-    let mut token_limit: Option<ZaiLimitEntry> = None;
+    let mut token_limits = Vec::new();
     let mut time_limit: Option<ZaiLimitEntry> = None;
 
     for raw_limit in &data.limits {
         if let Some(entry) = ZaiLimitEntry::from_raw(raw_limit) {
             match entry.limit_type {
-                ZaiLimitType::TokensLimit => token_limit = Some(entry),
+                ZaiLimitType::TokensLimit => token_limits.push(entry),
                 ZaiLimitType::TimeLimit => time_limit = Some(entry),
             }
         }
     }
+
+    token_limits.sort_by_key(|entry| entry.window_minutes().unwrap_or(i64::MAX));
+    let token_limit = token_limits.pop();
+    let session_limit = token_limits.into_iter().next();
 
     if token_limit.is_none() && time_limit.is_none() {
         return Err("z.ai response contains no valid limit entries".to_string());
     }
 
     Ok(ZaiUsageSnapshot {
+        session_limit,
         token_limit,
         time_limit,
         plan_name,
@@ -695,8 +759,8 @@ mod tests {
             unit: ZaiLimitUnit::Hours,
             number: 3,
             usage: 1000,
-            current_value: 300,
-            remaining: 700,
+            current_value: Some(300),
+            remaining: Some(700),
             percentage: 25.0,
             next_reset_time: None,
         };
@@ -711,8 +775,8 @@ mod tests {
             unit: ZaiLimitUnit::Hours,
             number: 3,
             usage: 0,
-            current_value: 0,
-            remaining: 0,
+            current_value: Some(0),
+            remaining: Some(0),
             percentage: 42.0,
             next_reset_time: None,
         };
@@ -726,8 +790,8 @@ mod tests {
             unit: ZaiLimitUnit::Hours,
             number: 3,
             usage: 0,
-            current_value: 0,
-            remaining: 0,
+            current_value: Some(0),
+            remaining: Some(0),
             percentage: 0.0,
             next_reset_time: None,
         };
@@ -742,8 +806,8 @@ mod tests {
             unit: ZaiLimitUnit::Days,
             number: 1,
             usage: 0,
-            current_value: 0,
-            remaining: 0,
+            current_value: Some(0),
+            remaining: Some(0),
             percentage: 0.0,
             next_reset_time: None,
         };
@@ -760,23 +824,32 @@ mod tests {
     }
 
     #[test]
+    fn quota_url_override_precedes_host_and_preserves_explicit_scheme() {
+        let url = resolve_quota_url_with(ZaiRegion::Global, |key| match key {
+            "Z_AI_QUOTA_URL" => Some("http://fixture.invalid/custom".into()),
+            "Z_AI_API_HOST" => panic!("host must not override the full URL"),
+            _ => None,
+        });
+        assert_eq!(url, "http://fixture.invalid/custom");
+        let url = resolve_quota_url_with(ZaiRegion::BigModelCN, |key| {
+            (key == "Z_AI_API_HOST").then(|| "fixture.invalid/".into())
+        });
+        assert_eq!(url, "https://fixture.invalid/api/monitor/usage/quota/limit");
+    }
+
+    #[test]
     fn test_resolve_quota_url_default() {
-        unsafe {
-            std::env::remove_var("Z_AI_QUOTA_URL");
-            std::env::remove_var("Z_AI_API_HOST");
-        }
-        let url = resolve_quota_url(ZaiRegion::Global);
+        let url = resolve_quota_url_with(ZaiRegion::Global, |_| None);
         assert_eq!(url, "https://api.z.ai/api/monitor/usage/quota/limit");
     }
 
     #[test]
     fn test_resolve_quota_url_bigmodel() {
-        unsafe {
-            std::env::remove_var("Z_AI_QUOTA_URL");
-            std::env::remove_var("Z_AI_API_HOST");
-        }
-        let url = resolve_quota_url(ZaiRegion::BigModelCN);
-        assert_eq!(url, "https://open.bigmodel.cn/api/monitor/usage/quota/limit");
+        let url = resolve_quota_url_with(ZaiRegion::BigModelCN, |_| None);
+        assert_eq!(
+            url,
+            "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
+        );
     }
 
     #[test]
@@ -786,8 +859,8 @@ mod tests {
             unit: ZaiLimitUnit::Unknown,
             number: 0,
             usage: 50,
-            current_value: 5,
-            remaining: 45,
+            current_value: Some(5),
+            remaining: Some(45),
             percentage: 10.0,
             next_reset_time: None,
         };
@@ -801,8 +874,8 @@ mod tests {
             unit: ZaiLimitUnit::Days,
             number: 30,
             usage: 50,
-            current_value: 5,
-            remaining: 45,
+            current_value: Some(5),
+            remaining: Some(45),
             percentage: 10.0,
             next_reset_time: None,
         };
@@ -813,7 +886,97 @@ mod tests {
     #[test]
     fn test_ensure_url_scheme() {
         assert_eq!(ensure_url_scheme("example.com"), "https://example.com");
-        assert_eq!(ensure_url_scheme("https://example.com"), "https://example.com");
-        assert_eq!(ensure_url_scheme("http://example.com"), "http://example.com");
+        assert_eq!(
+            ensure_url_scheme("https://example.com"),
+            "https://example.com"
+        );
+        assert_eq!(
+            ensure_url_scheme("http://example.com"),
+            "http://example.com"
+        );
+    }
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+    #[test]
+    fn credit_windows_are_sorted_by_duration() {
+        let value = serde_json::json!({"code":200,"success":true,"msg":"ok","data":{"limits":[
+            {"type":"CREDIT_LIMIT","unit":1,"number":7,"usage":100,"currentValue":40,"remaining":60,"percentage":40},
+            {"type":"CREDIT_LIMIT","unit":3,"number":5,"usage":100,"currentValue":20,"remaining":80,"percentage":20}
+        ]}});
+        let usage = parse_usage_snapshot(value, OffsetDateTime::UNIX_EPOCH)
+            .expect("fixture")
+            .to_usage_snapshot();
+        assert_eq!(usage.primary.expect("session").window_minutes, Some(300));
+        assert_eq!(usage.secondary.expect("weekly").used_percent, 40.0);
+    }
+}
+
+#[cfg(test)]
+mod credential_precedence_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_account_overrides_environment() {
+        if std::env::var_os("AGENT_LIMITS_CREDENTIAL_FIXTURE").is_some() {
+            assert_eq!(
+                resolve_token(
+                    &serde_json::from_value::<ProviderConfig>(
+                        serde_json::json!({"id": "zai", "apiKey": "selected-account"})
+                    )
+                    .expect("config fixture")
+                )
+                .expect("selected credential"),
+                "selected-account"
+            );
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "providers::zai::credential_precedence_tests::explicit_account_overrides_environment"])
+            .env("AGENT_LIMITS_CREDENTIAL_FIXTURE", "1")
+            .env("Z_AI_API_KEY", "other-account")
+            .status()
+            .expect("run isolated credential fixture");
+        assert!(status.success());
+    }
+}
+
+#[cfg(test)]
+mod provider_data_state_tests {
+    use super::*;
+
+    #[test]
+    fn missing_remaining_does_not_override_current_usage() {
+        for (counters, expected) in [
+            (serde_json::json!({"currentValue":25}), Some(25.0)),
+            (
+                serde_json::json!({"currentValue":25,"remaining":0}),
+                Some(100.0),
+            ),
+            (serde_json::json!({"currentValue":0}), Some(0.0)),
+            (serde_json::json!({"percentage":0}), Some(0.0)),
+            (serde_json::json!({}), None),
+        ] {
+            let mut fixture = serde_json::json!({"code":200,"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","usage":100}]}});
+            fixture["data"]["limits"][0]
+                .as_object_mut()
+                .expect("limit")
+                .extend(counters.as_object().expect("counters").clone());
+            let result = parse_usage_snapshot(fixture, OffsetDateTime::UNIX_EPOCH);
+            match expected {
+                Some(percent) => assert_eq!(
+                    result
+                        .expect("known usage")
+                        .to_usage_snapshot()
+                        .primary
+                        .expect("window")
+                        .used_percent,
+                    percent
+                ),
+                None => assert!(result.is_err()),
+            }
+        }
     }
 }

@@ -29,7 +29,9 @@ const ZAI_SUPPORT: TokenAccountSupport = TokenAccountSupport {
     title: "API tokens",
     subtitle: "Stored in the Agent Stats config file.",
     placeholder: "Paste token...",
-    injection: TokenAccountInjection::Environment { key: "Z_AI_API_KEY" },
+    injection: TokenAccountInjection::Environment {
+        key: "Z_AI_API_KEY",
+    },
     requires_manual_cookie_source: false,
     cookie_name: None,
 };

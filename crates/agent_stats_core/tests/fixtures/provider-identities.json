@@ -1,0 +1,676 @@
+{
+  "providers": [
+    {
+      "id": "abacus",
+      "display_name": "Abacus AI",
+      "dashboard_url": "https://apps.abacus.ai/chatllm/admin/compute-points-usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-abacus.svg"
+    },
+    {
+      "id": "abliteration",
+      "display_name": "abliteration.ai",
+      "dashboard_url": "https://abliteration.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-abliteration.svg"
+    },
+    {
+      "id": "aerostack",
+      "display_name": "Aerostack",
+      "dashboard_url": "https://app.aerostack.dev/settings/billing",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-aerostack.svg"
+    },
+    {
+      "id": "aiand",
+      "display_name": "ai&",
+      "dashboard_url": "https://console.aiand.com",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-aiand.svg"
+    },
+    {
+      "id": "aixy",
+      "display_name": "Aixy",
+      "dashboard_url": "https://dash.aixy-gateway.com",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-aixy.svg"
+    },
+    {
+      "id": "alibaba",
+      "display_name": "Alibaba Coding Plan",
+      "dashboard_url": null,
+      "status_url": "https://status.aliyun.com",
+      "icon_path": "providers/ProviderIcon-alibaba.svg"
+    },
+    {
+      "id": "alibabatokenplan",
+      "display_name": "Alibaba Token Plan",
+      "dashboard_url": null,
+      "status_url": "https://status.aliyun.com",
+      "icon_path": "providers/ProviderIcon-alibaba.svg"
+    },
+    {
+      "id": "atlascloud",
+      "display_name": "Atlas Cloud",
+      "dashboard_url": "https://www.atlascloud.ai/console",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-atlascloud.svg"
+    },
+    {
+      "id": "azureopenai",
+      "display_name": "Azure OpenAI",
+      "dashboard_url": "https://ai.azure.com",
+      "status_url": "https://azure.status.microsoft/en-us/status",
+      "icon_path": "providers/ProviderIcon-codex.svg"
+    },
+    {
+      "id": "bedrock",
+      "display_name": "AWS Bedrock",
+      "dashboard_url": "https://console.aws.amazon.com/bedrock",
+      "status_url": "https://health.aws.amazon.com/health/status",
+      "icon_path": "providers/ProviderIcon-bedrock.svg"
+    },
+    {
+      "id": "bifrost",
+      "display_name": "Bifrost",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-bifrost.svg"
+    },
+    {
+      "id": "chatbox",
+      "display_name": "Chatbox AI",
+      "dashboard_url": "https://chatboxai.app",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-chatbox.svg"
+    },
+    {
+      "id": "chutes",
+      "display_name": "Chutes",
+      "dashboard_url": "https://chutes.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-chutes.svg"
+    },
+    {
+      "id": "claudeplatform",
+      "display_name": "Claude Platform",
+      "dashboard_url": "https://platform.claude.com/settings/billing",
+      "status_url": "https://status.claude.com/",
+      "icon_path": "providers/ProviderIcon-claudeplatform.svg"
+    },
+    {
+      "id": "clawrouter",
+      "display_name": "ClawRouter",
+      "dashboard_url": "https://clawrouter.openclaw.ai/dashboard/access",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-clawrouter.svg"
+    },
+    {
+      "id": "clinepass",
+      "display_name": "ClinePass",
+      "dashboard_url": "https://app.cline.bot/dashboard/subscription?personal=true",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-clinepass.svg"
+    },
+    {
+      "id": "codebuff",
+      "display_name": "Codebuff",
+      "dashboard_url": "https://www.codebuff.com/usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-codebuff.svg"
+    },
+    {
+      "id": "coderabbit",
+      "display_name": "CodeRabbit",
+      "dashboard_url": "https://app.coderabbit.ai",
+      "status_url": "https://status.coderabbit.ai",
+      "icon_path": "providers/ProviderIcon-coderabbit.svg"
+    },
+    {
+      "id": "commandcode",
+      "display_name": "Command Code",
+      "dashboard_url": "https://commandcode.ai/studio",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-commandcode.svg"
+    },
+    {
+      "id": "cosmic",
+      "display_name": "Cosmic AI",
+      "dashboard_url": "https://app.cosmicjs.com",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-cosmic.svg"
+    },
+    {
+      "id": "deepgram",
+      "display_name": "Deepgram",
+      "dashboard_url": "https://console.deepgram.com/project/",
+      "status_url": "https://status.deepgram.com",
+      "icon_path": "providers/ProviderIcon-deepgram.svg"
+    },
+    {
+      "id": "deepinfra",
+      "display_name": "DeepInfra",
+      "dashboard_url": "https://deepinfra.com/dash",
+      "status_url": "https://status.deepinfra.com",
+      "icon_path": "providers/ProviderIcon-deepinfra.svg"
+    },
+    {
+      "id": "deepseek",
+      "display_name": "DeepSeek",
+      "dashboard_url": "https://platform.deepseek.com/usage",
+      "status_url": "https://status.deepseek.com",
+      "icon_path": "providers/ProviderIcon-deepseek.svg"
+    },
+    {
+      "id": "devin",
+      "display_name": "Devin",
+      "dashboard_url": "https://app.devin.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-devin.svg"
+    },
+    {
+      "id": "devpass",
+      "display_name": "DevPass",
+      "dashboard_url": "https://devpass.llmgateway.io/dashboard",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-devpass.svg"
+    },
+    {
+      "id": "doubao",
+      "display_name": "Doubao",
+      "dashboard_url": "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?LLM=%7B%7D&advancedActiveKey=subscribe",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-doubao.svg"
+    },
+    {
+      "id": "elevenlabs",
+      "display_name": "ElevenLabs",
+      "dashboard_url": "https://elevenlabs.io/app/developers/usage",
+      "status_url": "https://status.elevenlabs.io",
+      "icon_path": "providers/ProviderIcon-elevenlabs.svg"
+    },
+    {
+      "id": "exa",
+      "display_name": "Exa",
+      "dashboard_url": "https://dashboard.exa.ai/api-keys",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-exa.svg"
+    },
+    {
+      "id": "fal",
+      "display_name": "fal",
+      "dashboard_url": "https://fal.ai/dashboard/billing",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-fal.svg"
+    },
+    {
+      "id": "fireworks",
+      "display_name": "Fireworks",
+      "dashboard_url": "https://app.fireworks.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-fireworks.svg"
+    },
+    {
+      "id": "flora",
+      "display_name": "FLORA",
+      "dashboard_url": "https://app.flora.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-flora.svg"
+    },
+    {
+      "id": "futureagi",
+      "display_name": "Future AGI",
+      "dashboard_url": "https://app.futureagi.com/dashboard/settings/usage-summary",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-futureagi.svg"
+    },
+    {
+      "id": "gitkraken",
+      "display_name": "GitKraken AI",
+      "dashboard_url": "https://gitkraken.dev/account#ai-usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-gitkraken.svg"
+    },
+    {
+      "id": "grok",
+      "display_name": "Grok",
+      "dashboard_url": "https://grok.com/?_s=usage",
+      "status_url": "https://status.x.ai",
+      "icon_path": "providers/ProviderIcon-grok.svg"
+    },
+    {
+      "id": "groq",
+      "display_name": "Groq",
+      "dashboard_url": "https://console.groq.com/dashboard/usage",
+      "status_url": "https://status.groq.com",
+      "icon_path": "providers/ProviderIcon-groq.svg"
+    },
+    {
+      "id": "helmcode",
+      "display_name": "Helmcode",
+      "dashboard_url": "https://cloud.helmcode.com/dashboard",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-helmcode.svg"
+    },
+    {
+      "id": "huggingface",
+      "display_name": "Hugging Face",
+      "dashboard_url": "https://huggingface.co/settings/billing",
+      "status_url": "https://status.huggingface.co",
+      "icon_path": "providers/ProviderIcon-huggingface.svg"
+    },
+    {
+      "id": "hyper",
+      "display_name": "Charm Hyper",
+      "dashboard_url": "https://hyper.charm.land",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-hyper.svg"
+    },
+    {
+      "id": "ibmbob",
+      "display_name": "IBM Bob",
+      "dashboard_url": "https://bob.ibm.com",
+      "status_url": "https://status.bob.ibm.com",
+      "icon_path": "providers/ProviderIcon-ibmbob.svg"
+    },
+    {
+      "id": "kilo",
+      "display_name": "Kilo",
+      "dashboard_url": "https://app.kilo.ai/usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-kilo.svg"
+    },
+    {
+      "id": "langdock",
+      "display_name": "Langdock",
+      "dashboard_url": "https://app.langdock.com/settings/account/usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-langdock.svg"
+    },
+    {
+      "id": "linkup",
+      "display_name": "Linkup",
+      "dashboard_url": "https://app.linkup.so/organization/billing",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-linkup.svg"
+    },
+    {
+      "id": "litellm",
+      "display_name": "LiteLLM",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-litellm.svg"
+    },
+    {
+      "id": "lithosai",
+      "display_name": "LithosAI",
+      "dashboard_url": "https://console.lithosai.cloud",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-lithosai.svg"
+    },
+    {
+      "id": "llmman",
+      "display_name": "llmman",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-llmman.svg"
+    },
+    {
+      "id": "llmproxy",
+      "display_name": "LLM Proxy",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-llmproxy.svg"
+    },
+    {
+      "id": "longcat",
+      "display_name": "LongCat",
+      "dashboard_url": "https://longcat.chat/platform/",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-longcat.svg"
+    },
+    {
+      "id": "manus",
+      "display_name": "Manus",
+      "dashboard_url": "https://manus.im",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-manus.svg"
+    },
+    {
+      "id": "mimo",
+      "display_name": "Xiaomi MiMo",
+      "dashboard_url": "https://platform.xiaomimimo.com/#/console/balance",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-mimo.svg"
+    },
+    {
+      "id": "mistral",
+      "display_name": "Mistral",
+      "dashboard_url": "https://admin.mistral.ai/organization/usage",
+      "status_url": "https://status.mistral.ai",
+      "icon_path": "providers/ProviderIcon-mistral.svg"
+    },
+    {
+      "id": "moonshot",
+      "display_name": "Moonshot",
+      "dashboard_url": "https://platform.moonshot.ai/console/account",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-kimi.svg"
+    },
+    {
+      "id": "munito",
+      "display_name": "Munito",
+      "dashboard_url": "https://console.munito.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-munito.svg"
+    },
+    {
+      "id": "muse",
+      "display_name": "Muse Code",
+      "dashboard_url": "https://dev.meta.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-muse.svg"
+    },
+    {
+      "id": "museai",
+      "display_name": "Muse (muse.ai)",
+      "dashboard_url": "https://muse.ai/?settings_tab=general",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-museai.svg"
+    },
+    {
+      "id": "neuralwatt",
+      "display_name": "Neuralwatt",
+      "dashboard_url": "https://portal.neuralwatt.com/dashboard",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-neuralwatt.svg"
+    },
+    {
+      "id": "notion",
+      "display_name": "Notion AI",
+      "dashboard_url": "https://app.notion.com/",
+      "status_url": "https://status.notion.so/",
+      "icon_path": "providers/ProviderIcon-notion.svg"
+    },
+    {
+      "id": "nous",
+      "display_name": "Nous Portal",
+      "dashboard_url": "https://portal.nousresearch.com/usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-nous.svg"
+    },
+    {
+      "id": "ollama",
+      "display_name": "Ollama",
+      "dashboard_url": "https://ollama.com/settings",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-ollama.svg"
+    },
+    {
+      "id": "openai",
+      "display_name": "OpenAI",
+      "dashboard_url": "https://platform.openai.com/usage",
+      "status_url": "https://status.openai.com",
+      "icon_path": "providers/ProviderIcon-codex.svg"
+    },
+    {
+      "id": "opencodego",
+      "display_name": "OpenCode Go",
+      "dashboard_url": "https://opencode.ai/auth",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-opencodego.svg"
+    },
+    {
+      "id": "opendesign",
+      "display_name": "OpenDesign",
+      "dashboard_url": "https://open-design.ai/cloud/dashboard",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-opendesign.svg"
+    },
+    {
+      "id": "openrouter",
+      "display_name": "OpenRouter",
+      "dashboard_url": "https://openrouter.ai/activity",
+      "status_url": "https://status.openrouter.ai",
+      "icon_path": "providers/ProviderIcon-openrouter.svg"
+    },
+    {
+      "id": "parallel",
+      "display_name": "Parallel",
+      "dashboard_url": "https://platform.parallel.ai",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-parallel.svg"
+    },
+    {
+      "id": "perplexity",
+      "display_name": "Perplexity",
+      "dashboard_url": "https://www.perplexity.ai/account/usage",
+      "status_url": "https://status.perplexity.com/",
+      "icon_path": "providers/ProviderIcon-perplexity.svg"
+    },
+    {
+      "id": "pi",
+      "display_name": "Pi",
+      "dashboard_url": "https://github.com/earendil-works/pi",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-pi.svg"
+    },
+    {
+      "id": "poe",
+      "display_name": "Poe",
+      "dashboard_url": "https://poe.com/api/keys",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-poe.svg"
+    },
+    {
+      "id": "qoder",
+      "display_name": "Qoder",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-qoder.svg"
+    },
+    {
+      "id": "qwencloud",
+      "display_name": "Qwen Cloud",
+      "dashboard_url": null,
+      "status_url": "https://status.alibabacloud.com",
+      "icon_path": "providers/ProviderIcon-qwencloud.svg"
+    },
+    {
+      "id": "raycast",
+      "display_name": "Raycast",
+      "dashboard_url": "https://www.raycast.com/settings",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-raycast.svg"
+    },
+    {
+      "id": "replicate",
+      "display_name": "Replicate",
+      "dashboard_url": "https://replicate.com/account/billing",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-replicate.svg"
+    },
+    {
+      "id": "sailresearch",
+      "display_name": "Sail Research",
+      "dashboard_url": "https://app.sailresearch.com",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-sailresearch.svg"
+    },
+    {
+      "id": "sakana",
+      "display_name": "Sakana AI",
+      "dashboard_url": "https://console.sakana.ai/billing",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-sakana.svg"
+    },
+    {
+      "id": "siliconflow",
+      "display_name": "SiliconFlow",
+      "dashboard_url": "https://cloud.siliconflow.cn",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-siliconflow.svg"
+    },
+    {
+      "id": "sofya",
+      "display_name": "Sofya",
+      "dashboard_url": "https://sofya.co/dashboard",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-sofya.svg"
+    },
+    {
+      "id": "soniox",
+      "display_name": "Soniox",
+      "dashboard_url": "https://console.soniox.com",
+      "status_url": "https://status.soniox.com",
+      "icon_path": "providers/ProviderIcon-soniox.svg"
+    },
+    {
+      "id": "stepfun",
+      "display_name": "StepFun",
+      "dashboard_url": "https://platform.stepfun.com/plan-usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-stepfun.svg"
+    },
+    {
+      "id": "sub2api",
+      "display_name": "sub2api",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-sub2api.svg"
+    },
+    {
+      "id": "t3chat",
+      "display_name": "T3 Chat",
+      "dashboard_url": "https://t3.chat/settings/customization",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-t3chat.svg"
+    },
+    {
+      "id": "tavily",
+      "display_name": "Tavily",
+      "dashboard_url": "https://app.tavily.com",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-tavily.svg"
+    },
+    {
+      "id": "tinyapi",
+      "display_name": "TinyApi",
+      "dashboard_url": "https://tinyapi.rest/dashboard",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-tinyapi.svg"
+    },
+    {
+      "id": "traecn",
+      "display_name": "Trae CN",
+      "dashboard_url": "https://www.trae.cn/dashboard#usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-traecn.svg"
+    },
+    {
+      "id": "tripo",
+      "display_name": "Tripo",
+      "dashboard_url": "https://developers.tripo3d.ai/en/billing",
+      "status_url": "https://tripo3d.statuspage.io",
+      "icon_path": "providers/ProviderIcon-tripo.svg"
+    },
+    {
+      "id": "typesafe",
+      "display_name": "TypeSafe",
+      "dashboard_url": "https://console.typesafe.ai/usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-typesafe.svg"
+    },
+    {
+      "id": "v0",
+      "display_name": "v0",
+      "dashboard_url": "https://v0.app/settings/billing",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-v0.svg"
+    },
+    {
+      "id": "venice",
+      "display_name": "Venice",
+      "dashboard_url": "https://venice.ai/settings/api",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-venice.svg"
+    },
+    {
+      "id": "vercel",
+      "display_name": "Vercel AI Gateway",
+      "dashboard_url": "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-vercel.svg"
+    },
+    {
+      "id": "warp",
+      "display_name": "Warp",
+      "dashboard_url": "https://docs.warp.dev/reference/cli/api-keys",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-warp.svg"
+    },
+    {
+      "id": "wayfinder",
+      "display_name": "Wayfinder",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-wayfinder.svg"
+    },
+    {
+      "id": "windsurf",
+      "display_name": "Windsurf",
+      "dashboard_url": "https://windsurf.com/subscription/usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-windsurf.svg"
+    },
+    {
+      "id": "workbuddy",
+      "display_name": "WorkBuddy",
+      "dashboard_url": "https://www.workbuddy.cn/profile/plans-usage",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-workbuddy.svg"
+    },
+    {
+      "id": "xai",
+      "display_name": "xAI",
+      "dashboard_url": "https://console.x.ai",
+      "status_url": "https://status.x.ai",
+      "icon_path": "providers/ProviderIcon-xai.svg"
+    },
+    {
+      "id": "xapi",
+      "display_name": "X API",
+      "dashboard_url": "https://console.x.com",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-xapi.svg"
+    },
+    {
+      "id": "xkiro",
+      "display_name": "xKiro",
+      "dashboard_url": "https://xkiro.com",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-xkiro.svg"
+    },
+    {
+      "id": "zed",
+      "display_name": "Zed",
+      "dashboard_url": null,
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-zed.svg"
+    },
+    {
+      "id": "zenmux",
+      "display_name": "ZenMux",
+      "dashboard_url": "https://zenmux.ai/platform/management",
+      "status_url": null,
+      "icon_path": "providers/ProviderIcon-zenmux.svg"
+    },
+    {
+      "id": "zoommate",
+      "display_name": "ZoomMate",
+      "dashboard_url": "https://zoommate.zoom.us/#/?settings=credit-usage",
+      "status_url": "https://www.zoomstatus.com/",
+      "icon_path": "providers/ProviderIcon-zoommate.svg"
+    }
+  ]
+}

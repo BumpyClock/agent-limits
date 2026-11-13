@@ -47,6 +47,8 @@ impl From<keyring::Error> for TokenStorageError {
 #[derive(Clone)]
 pub struct SecureTokenStorage {
     service_name: String,
+    #[cfg(test)]
+    entries: Arc<std::sync::Mutex<HashMap<String, Arc<keyring::Entry>>>>,
 }
 
 impl fmt::Debug for SecureTokenStorage {
@@ -65,7 +67,31 @@ impl SecureTokenStorage {
     pub fn new(service_name: impl Into<String>) -> Self {
         Self {
             service_name: service_name.into(),
+            #[cfg(test)]
+            entries: Default::default(),
         }
+    }
+
+    #[cfg(not(test))]
+    fn entry(&self, account: &str) -> Result<keyring::Entry, TokenStorageError> {
+        Ok(keyring::Entry::new(&self.service_name, account)?)
+    }
+
+    #[cfg(test)]
+    fn entry(&self, account: &str) -> Result<Arc<keyring::Entry>, TokenStorageError> {
+        // Keyring mocks persist only within an Entry. Retain entries per storage
+        // instance so unit tests never select or replace the process-wide builder.
+        let mut entries = self.entries.lock().map_err(|_| {
+            TokenStorageError::PlatformError("test credential lock poisoned".into())
+        })?;
+        Ok(entries
+            .entry(account.to_owned())
+            .or_insert_with(|| {
+                Arc::new(keyring::Entry::new_with_credential(Box::new(
+                    keyring::mock::MockCredential::default(),
+                )))
+            })
+            .clone())
     }
 
     /// Stores a token securely for the given account.
@@ -79,7 +105,7 @@ impl SecureTokenStorage {
             return Err(TokenStorageError::InvalidToken);
         }
 
-        let entry = keyring::Entry::new(&self.service_name, account)?;
+        let entry = self.entry(account)?;
         entry.set_password(token)?;
         Ok(())
     }
@@ -91,7 +117,7 @@ impl SecureTokenStorage {
     /// Returns `TokenStorageError::NotFound` if no token exists.
     /// Returns `TokenStorageError::PlatformError` if retrieval fails.
     pub fn retrieve(&self, account: &str) -> Result<String, TokenStorageError> {
-        let entry = keyring::Entry::new(&self.service_name, account)?;
+        let entry = self.entry(account)?;
         let token = entry.get_password()?;
         Ok(token)
     }
@@ -103,7 +129,7 @@ impl SecureTokenStorage {
     /// Returns `TokenStorageError::NotFound` if no token exists.
     /// Returns `TokenStorageError::PlatformError` if deletion fails.
     pub fn delete(&self, account: &str) -> Result<(), TokenStorageError> {
-        let entry = keyring::Entry::new(&self.service_name, account)?;
+        let entry = self.entry(account)?;
         entry.delete_credential()?;
         Ok(())
     }
@@ -122,8 +148,10 @@ impl SecureTokenStorage {
 
         let result = self.retrieve(test_account).is_ok();
 
-        // Clean up the test entry (ignore errors during cleanup)
-        let _ = self.delete(test_account);
+        if let Err(error) = self.delete(test_account) {
+            log::warn!("Failed to clean up credential availability probe: {error}");
+            return false;
+        }
 
         result
     }
@@ -136,10 +164,20 @@ impl Default for SecureTokenStorage {
 }
 
 /// A cached token entry with expiration information.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct CachedToken {
     token: String,
     expires_at: Instant,
+}
+
+impl fmt::Debug for CachedToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CachedToken")
+            .field("token", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl CachedToken {
@@ -309,11 +347,7 @@ impl TokenManager {
     }
 
     /// Stores a token in both cache and secure storage.
-    pub async fn store_token(
-        &self,
-        account: &str,
-        token: &str,
-    ) -> Result<(), TokenStorageError> {
+    pub async fn store_token(&self, account: &str, token: &str) -> Result<(), TokenStorageError> {
         // Store in secure storage first
         self.storage.store(account, token)?;
 
@@ -381,6 +415,93 @@ pub mod accounts {
 mod tests {
     use super::*;
 
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn selected_platform_builder_is_persistent_without_accessing_credentials() {
+        assert!(matches!(
+            keyring::default::default_credential_builder().persistence(),
+            keyring::credential::CredentialPersistence::UntilDelete
+        ));
+    }
+
+    #[test]
+    fn mock_entries_are_retained_per_storage_and_isolated_between_instances()
+    -> Result<(), TokenStorageError> {
+        let first = SecureTokenStorage::new("same-service");
+        let second = SecureTokenStorage::new("same-service");
+        first.store("same-account", "fixture-secret")?;
+        assert_eq!(first.clone().retrieve("same-account")?, "fixture-secret");
+        assert_eq!(
+            second.retrieve("same-account"),
+            Err(TokenStorageError::NotFound)
+        );
+        let fresh_entry =
+            keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        assert!(matches!(
+            fresh_entry.get_password(),
+            Err(keyring::Error::NoEntry)
+        ));
+        first.delete("same-account")?;
+        assert_eq!(
+            first.retrieve("same-account"),
+            Err(TokenStorageError::NotFound)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn storage_errors_are_reported_without_replacing_cached_token()
+    -> Result<(), TokenStorageError> {
+        let manager = TokenManager::new("fixture");
+        manager.store_token("account", "old-secret").await?;
+        let entry = manager.storage().entry("account")?;
+        let credential = entry
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .expect("isolated mock");
+        credential.set_error(keyring::Error::Invalid(
+            "fixture".into(),
+            "write failed".into(),
+        ));
+        assert!(matches!(
+            manager.store_token("account", "new-secret").await,
+            Err(TokenStorageError::PlatformError(_))
+        ));
+        assert_eq!(manager.get_token("account").await?, "old-secret");
+        manager.cache().clear().await;
+        credential.set_error(keyring::Error::Invalid(
+            "fixture".into(),
+            "read failed".into(),
+        ));
+        assert!(matches!(
+            manager.get_token("account").await,
+            Err(TokenStorageError::PlatformError(_))
+        ));
+        assert!(manager.cache().is_empty().await);
+        assert_eq!(manager.get_token("account").await?, "old-secret");
+        manager.delete_token("account").await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn debug_redacts_cached_and_managed_tokens() {
+        let manager = TokenManager::new("fixture");
+        manager
+            .store_token("account", "fixture-secret")
+            .await
+            .expect("mock store");
+        for debug in [
+            format!(
+                "{:?}",
+                CachedToken::new("fixture-secret".into(), Duration::from_secs(60))
+            ),
+            format!("{:?}", manager.cache()),
+            format!("{manager:?}"),
+        ] {
+            assert!(!debug.contains("fixture-secret"));
+        }
+    }
+
     // Helper to generate unique account names for test isolation
     fn test_account(name: &str) -> String {
         format!("{}_{}", name, uuid::Uuid::new_v4())
@@ -393,10 +514,7 @@ mod tests {
             TokenStorageError::PlatformError("test".to_string()).to_string(),
             "Platform error: test"
         );
-        assert_eq!(
-            TokenStorageError::InvalidToken.to_string(),
-            "Invalid token"
-        );
+        assert_eq!(TokenStorageError::InvalidToken.to_string(), "Invalid token");
     }
 
     #[test]
@@ -432,11 +550,7 @@ mod tests {
     fn test_secure_token_storage_store_and_retrieve() {
         let storage = SecureTokenStorage::new("agent-stats-test");
 
-        // Skip test if secure storage is not available
-        if !storage.is_available() {
-            println!("Skipping test: secure storage not available");
-            return;
-        }
+        assert!(storage.is_available());
 
         let account = test_account("store_retrieve");
 
@@ -448,7 +562,7 @@ mod tests {
         assert_eq!(retrieved, "my-secret-token");
 
         // Clean up
-        let _ = storage.delete(&account);
+        storage.delete(&account).expect("delete fixture");
     }
 
     #[test]
@@ -464,11 +578,7 @@ mod tests {
     fn test_secure_token_storage_delete() {
         let storage = SecureTokenStorage::new("agent-stats-test");
 
-        // Skip test if secure storage is not available
-        if !storage.is_available() {
-            println!("Skipping test: secure storage not available");
-            return;
-        }
+        assert!(storage.is_available());
 
         let account = test_account("delete_test");
 
@@ -493,9 +603,7 @@ mod tests {
     #[test]
     fn test_secure_token_storage_is_available() {
         let storage = SecureTokenStorage::new("agent-stats-test");
-        // This may return true or false depending on the environment
-        // We just verify it doesn't panic
-        let _available = storage.is_available();
+        assert!(storage.is_available());
     }
 
     #[tokio::test]
@@ -632,11 +740,7 @@ mod tests {
     async fn test_token_manager_store_and_get() {
         let manager = TokenManager::new("agent-stats-test-manager");
 
-        // Skip test if secure storage is not available
-        if !manager.storage().is_available() {
-            println!("Skipping test: secure storage not available");
-            return;
-        }
+        assert!(manager.storage().is_available());
 
         let account = test_account("manager_test");
 
@@ -652,7 +756,10 @@ mod tests {
         assert_eq!(token, "secret");
 
         // Clean up
-        let _ = manager.delete_token(&account).await;
+        manager
+            .delete_token(&account)
+            .await
+            .expect("delete fixture");
     }
 
     #[tokio::test]
@@ -668,11 +775,7 @@ mod tests {
     async fn test_token_manager_delete() {
         let manager = TokenManager::new("agent-stats-test-manager");
 
-        // Skip test if secure storage is not available
-        if !manager.storage().is_available() {
-            println!("Skipping test: secure storage not available");
-            return;
-        }
+        assert!(manager.storage().is_available());
 
         let account = test_account("delete_manager");
 
@@ -697,11 +800,7 @@ mod tests {
     async fn test_token_manager_with_ttl() {
         let manager = TokenManager::with_ttl("agent-stats-test", Duration::from_millis(50));
 
-        // Skip test if secure storage is not available
-        if !manager.storage().is_available() {
-            println!("Skipping test: secure storage not available");
-            return;
-        }
+        assert!(manager.storage().is_available());
 
         let account = test_account("ttl_test");
 
@@ -720,7 +819,10 @@ mod tests {
         assert_eq!(token, "short_lived");
 
         // Clean up
-        let _ = manager.delete_token(&account).await;
+        manager
+            .delete_token(&account)
+            .await
+            .expect("delete fixture");
     }
 
     #[test]
