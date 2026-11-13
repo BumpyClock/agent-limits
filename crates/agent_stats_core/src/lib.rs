@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod browser_cookies;
 pub mod config;
+pub mod cost_history;
 pub mod models;
 pub mod provider_metadata;
 pub mod providers;
