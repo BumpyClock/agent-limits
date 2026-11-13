@@ -13,7 +13,7 @@ use gpui::{Bounds, Pixels, point, px, size};
 #[cfg(not(target_os = "linux"))]
 use time::OffsetDateTime;
 
-use super::state::{AgentStatsApp, SharedUsageSnapshot};
+use super::state::SharedUsageSnapshot;
 use super::types::ProviderState;
 #[cfg(not(target_os = "linux"))]
 use crate::app::{APP_TITLE, About, Refresh};
@@ -104,7 +104,7 @@ impl TrayController {
         // tray-icon 0.21 keeps any attached menu on the NSStatusItem, and AppKit then pops that
         // native menu on every click before the GPUI popover can open.
         #[cfg(not(target_os = "macos"))]
-        if let Some(tray_icon) = self.tray_icon.as_ref() {
+        if let Some(tray_icon) = self._tray_icon.as_ref() {
             tray_icon.set_menu(Some(Box::new(menu)));
         }
         #[cfg(target_os = "macos")]
@@ -164,14 +164,6 @@ impl TrayController {
             return TrayMenuAction::OpenStatus(url);
         }
 
-        if menu_state
-            .open_preview
-            .as_ref()
-            .is_some_and(|id| *id == event_id)
-        {
-            return TrayMenuAction::OpenPreview;
-        }
-
         if event_id == menu_state.open_window {
             return TrayMenuAction::OpenWindow;
         }
@@ -190,11 +182,6 @@ impl TrayController {
 
         TrayMenuAction::None
     }
-}
-
-pub(crate) fn sync_tray_from_app(_app: &AgentStatsApp, cx: &mut App) {
-    // Legacy view callers must not overwrite the tray with a lagging view projection.
-    super::state::sync_tray(cx);
 }
 
 pub(crate) fn sync_tray_from_snapshot(
@@ -220,7 +207,6 @@ enum TrayMenuAction {
     SwitchAccount,
     OpenDashboard(Option<String>),
     OpenStatus(Option<String>),
-    OpenPreview,
     OpenWindow,
     OpenSettings,
     About,
@@ -316,9 +302,6 @@ fn handle_menu_events(cx: &gpui::AsyncApp) {
                     if let Some(url) = url {
                         cx.open_url(&url);
                     }
-                }
-                TrayMenuAction::OpenPreview => {
-                    super::toggle_preview_window(cx);
                 }
                 TrayMenuAction::OpenWindow => {
                     super::open_or_create_main_window(cx);
@@ -527,25 +510,10 @@ fn tray_scale_score(
     let size_error = (height - target_height).abs();
     let display_penalty = if out_of_bounds > 0.0 { 1000.0 } else { 0.0 };
 
-    #[cfg(target_os = "macos")]
-    let edge_distance = {
-        let right = display_bounds.origin.x + display_bounds.size.width;
-        let top = display_bounds.origin.y;
-        f32::from((right - click_point.x).abs()) + f32::from((click_point.y - top).abs())
-    };
-
-    #[cfg(target_os = "windows")]
     let edge_distance = {
         let right = display_bounds.origin.x + display_bounds.size.width;
         let bottom = display_bounds.origin.y + display_bounds.size.height;
         f32::from((right - click_point.x).abs()) + f32::from((bottom - click_point.y).abs())
-    };
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let edge_distance = {
-        let right = display_bounds.origin.x + display_bounds.size.width;
-        let top = display_bounds.origin.y;
-        f32::from((right - click_point.x).abs()) + f32::from((click_point.y - top).abs())
     };
 
     if tray_log_enabled() {
@@ -614,24 +582,16 @@ fn tray_log_enabled() -> bool {
 
 #[cfg(target_os = "windows")]
 fn tray_scale_factor(rect: tray_icon::Rect) -> f32 {
-    #[cfg(target_os = "windows")]
-    {
-        let raw = rect.size.height as f32 / 16.0;
-        let candidates = [1.0_f32, 1.25, 1.5, 2.0, 2.5, 3.0];
-        let mut best = 1.0;
-        let mut best_diff = f32::MAX;
-        for candidate in candidates {
-            let diff = (raw - candidate).abs();
-            if diff < best_diff {
-                best = candidate;
-                best_diff = diff;
-            }
+    let raw = rect.size.height as f32 / 16.0;
+    let candidates = [1.0_f32, 1.25, 1.5, 2.0, 2.5, 3.0];
+    let mut best = 1.0;
+    let mut best_diff = f32::MAX;
+    for candidate in candidates {
+        let diff = (raw - candidate).abs();
+        if diff < best_diff {
+            best = candidate;
+            best_diff = diff;
         }
-        return best;
     }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        1.0
-    }
+    best
 }

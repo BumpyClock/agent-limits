@@ -88,16 +88,13 @@ impl Render for AgentStatsApp {
             let glance_strip = build_glance_summary(&self.providers, now)
                 .map(|summary| render_glance_strip(&summary, now, cx));
             let scroll_handle = self.main_scroll_handle.clone();
-            let pending_focus = self.pending_main_provider_focus.take();
 
-            let mut provider_ids = Vec::new();
             let mut provider_cards = Vec::new();
             for provider in self
                 .providers
                 .iter()
-                .filter(|provider| provider_is_enabled(provider))
+                .filter(|provider| provider.is_enabled())
             {
-                provider_ids.push(provider.config.id);
                 provider_cards.push(render_provider_card(
                     provider,
                     &self.settings,
@@ -116,14 +113,7 @@ impl Render for AgentStatsApp {
             if let Some(strip) = glance_strip {
                 scroll_children.push(strip.into_any_element());
             }
-            let provider_start_index = scroll_children.len();
             scroll_children.extend(provider_cards);
-
-            if let Some(provider_id) = pending_focus
-                && let Some(provider_index) = provider_ids.iter().position(|id| *id == provider_id)
-            {
-                scroll_handle.scroll_to_top_of_item(provider_start_index + provider_index);
-            }
 
             div()
                 .id("main-scroll")
@@ -537,23 +527,13 @@ struct GlanceSummary {
     stale_count: usize,
 }
 
-fn provider_is_enabled(provider: &ProviderState) -> bool {
-    provider
-        .config
-        .enabled
-        .unwrap_or(provider.metadata.default_enabled)
-}
-
 fn build_glance_summary(providers: &[ProviderState], now: OffsetDateTime) -> Option<GlanceSummary> {
     let mut has_snapshot = false;
     let mut next_reset: Option<OffsetDateTime> = None;
     let mut highest_used: Option<f64> = None;
     let mut stale_count = 0;
 
-    for provider in providers
-        .iter()
-        .filter(|provider| provider_is_enabled(provider))
-    {
+    for provider in providers.iter().filter(|provider| provider.is_enabled()) {
         let usage = provider
             .payload
             .as_ref()

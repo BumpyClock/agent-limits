@@ -11,6 +11,12 @@ pub(crate) struct ProviderState {
     pub(crate) payload: Option<ProviderPayload>,
 }
 
+impl ProviderState {
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.config.enabled.unwrap_or(self.metadata.default_enabled)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ProviderSettingsForm {
     pub(crate) source_mode: ProviderSourceMode,

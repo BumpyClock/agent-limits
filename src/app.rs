@@ -14,7 +14,6 @@ mod tray_menu;
 mod types;
 mod ui;
 
-use agent_stats_core::provider_metadata::ProviderId;
 use gpui::{
     App, AppContext, Bounds, Context, DisplayId, KeyBinding, Menu, MenuItem, PlatformDisplay,
     QuitMode, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
@@ -104,7 +103,7 @@ pub fn run() {
             cx.activate(true);
             toggle_preview_window(cx);
         } else {
-            create_main_window(cx, None);
+            create_main_window(cx);
         }
     });
 }
@@ -172,7 +171,7 @@ fn open_or_create_main_window(cx: &mut App) {
         window.activate_window();
     });
     if handled.is_none() {
-        create_main_window(cx, None);
+        create_main_window(cx);
     }
 }
 
@@ -235,7 +234,6 @@ pub(crate) fn sync_windows_after_usage_change(snapshot: SharedUsageSnapshot, cx:
         let snapshot = snapshot.clone();
         let _ = update_app_by_mode(cx, mode, |app, _window, cx| {
             app.apply_shared_snapshot(&snapshot);
-            tray::sync_tray_from_app(app, cx);
             cx.notify();
         });
     }
@@ -271,7 +269,7 @@ pub(crate) fn show_about(cx: &mut App) {
     close_preview_window(cx);
     cx.activate(true);
     if find_window_by_mode(cx, AppViewMode::Main).is_none() {
-        create_main_window(cx, None);
+        create_main_window(cx);
     }
     // The popover's own update is still on the stack, and a new main window has not rendered its
     // Root yet; deferring lets the dialog attach to a fully built window.
@@ -314,7 +312,7 @@ pub(crate) fn preview_window_is_active(cx: &mut App) -> bool {
         .unwrap_or(false)
 }
 
-fn create_main_window(cx: &mut App, initial_provider: Option<ProviderId>) {
+fn create_main_window(cx: &mut App) {
     let window_options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(size(px(840.0), px(720.0)), cx)),
         titlebar: Some(TitlebarOptions {
@@ -334,7 +332,7 @@ fn create_main_window(cx: &mut App, initial_provider: Option<ProviderId>) {
         window.set_window_title(APP_TITLE);
         popover::install_appearance_sync(window, cx);
         register_window_mode(window, AppViewMode::Main, cx);
-        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::Main, initial_provider, cx));
+        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::Main, cx));
         cx.new(|cx| Root::new(app, window, cx))
     });
     if result.is_ok() {
@@ -363,7 +361,7 @@ fn create_settings_window(cx: &mut App) {
         window.set_window_title("General");
         popover::install_appearance_sync(window, cx);
         register_window_mode(window, AppViewMode::Settings, cx);
-        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::Settings, None, cx));
+        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::Settings, cx));
         cx.new(|cx| Root::new(app, window, cx))
     });
 
@@ -392,7 +390,7 @@ fn create_history_window(cx: &mut App) {
         window.set_window_title("History");
         popover::install_appearance_sync(window, cx);
         register_window_mode(window, AppViewMode::History, cx);
-        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::History, None, cx));
+        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::History, cx));
         cx.new(|cx| Root::new(app, window, cx))
     });
 
@@ -436,7 +434,7 @@ fn create_preview_window(cx: &mut App, anchor: Option<Bounds<gpui::Pixels>>) {
         if cfg!(any(target_os = "macos", target_os = "linux")) {
             popover::reveal_after_measure(window.window_handle(), cx);
         }
-        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::Preview, None, cx));
+        let app = cx.new(|cx| AgentStatsApp::new(window, AppViewMode::Preview, cx));
         cx.new(|cx| Root::new(app, window, cx))
     });
 }

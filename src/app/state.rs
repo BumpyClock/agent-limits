@@ -45,7 +45,6 @@ pub(crate) struct AgentStatsApp {
     pub(crate) view_mode: AppViewMode,
     pub(crate) preview_active_provider: Option<ProviderId>,
     pub(crate) main_scroll_handle: ScrollHandle,
-    pub(crate) pending_main_provider_focus: Option<ProviderId>,
     pub(crate) history_range_days: u32,
     pub(crate) history_scroll_handle: ScrollHandle,
     pub(crate) preview_focus_handle: Option<FocusHandle>,
@@ -298,12 +297,7 @@ fn start_next_refresh(cx: &mut App) {
 }
 
 impl AgentStatsApp {
-    pub(crate) fn new(
-        window: &mut Window,
-        view_mode: AppViewMode,
-        initial_main_provider: Option<ProviderId>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(window: &mut Window, view_mode: AppViewMode, cx: &mut Context<Self>) -> Self {
         if cx.try_global::<SharedUsageState>().is_none() {
             cx.set_global(SharedUsageState::load());
             schedule_refresh_loop(cx);
@@ -331,11 +325,6 @@ impl AgentStatsApp {
                     .unwrap_or(provider.metadata.default_enabled)
             })
             .map(|provider| provider.config.id);
-        let pending_main_provider_focus = if view_mode == AppViewMode::Main {
-            initial_main_provider
-        } else {
-            None
-        };
 
         let preview_focus_handle = if view_mode == AppViewMode::Preview {
             Some(cx.focus_handle())
@@ -379,7 +368,6 @@ impl AgentStatsApp {
             view_mode,
             preview_active_provider,
             main_scroll_handle: ScrollHandle::new(),
-            pending_main_provider_focus,
             history_range_days: 30,
             history_scroll_handle: ScrollHandle::new(),
             preview_focus_handle,
@@ -399,7 +387,7 @@ impl AgentStatsApp {
         {
             app.refresh_now(cx);
         }
-        super::tray::sync_tray_from_app(&app, cx);
+        sync_tray(cx);
         app
     }
 
@@ -452,7 +440,7 @@ impl AgentStatsApp {
         if let Some(snapshot) = shared_snapshot.as_ref() {
             self.apply_shared_snapshot(snapshot);
         }
-        super::tray::sync_tray_from_app(self, cx);
+        sync_tray(cx);
         cx.notify();
     }
 
@@ -503,7 +491,7 @@ impl AgentStatsApp {
             self.config.clone(),
             cx,
         );
-        super::tray::sync_tray_from_app(self, cx);
+        sync_tray(cx);
         cx.notify();
         true
     }
@@ -823,7 +811,7 @@ impl AgentStatsApp {
             self.config.clone(),
             cx,
         );
-        super::tray::sync_tray_from_app(self, cx);
+        sync_tray(cx);
         cx.notify();
         true
     }

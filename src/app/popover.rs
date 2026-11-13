@@ -2423,13 +2423,6 @@ pub(crate) fn status_line(
     }
 }
 
-fn provider_is_enabled(provider: &ProviderState) -> bool {
-    provider
-        .config
-        .enabled
-        .unwrap_or(provider.metadata.default_enabled)
-}
-
 fn provider_menu_entries(provider: &ProviderState) -> Vec<MenuEntry> {
     let provider_id = provider.config.id;
     let payload = provider.payload.as_ref();
@@ -2596,7 +2589,7 @@ pub(crate) fn render_preview(
     let providers: Vec<ProviderState> = app
         .providers
         .iter()
-        .filter(|provider| provider_is_enabled(provider))
+        .filter(|provider| provider.is_enabled())
         .cloned()
         .collect();
     let provider_refs: Vec<&ProviderState> = providers.iter().collect();

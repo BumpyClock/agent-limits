@@ -232,13 +232,6 @@ fn matches_search(words: &[String], field: &str) -> bool {
     words.iter().all(|word| field.contains(word.as_str()))
 }
 
-fn provider_is_enabled(provider: &ProviderState) -> bool {
-    provider
-        .config
-        .enabled
-        .unwrap_or(provider.metadata.default_enabled)
-}
-
 fn render_sidebar(
     app: &AgentStatsApp,
     pane: SettingsPane,
@@ -273,7 +266,7 @@ fn render_sidebar(
     let enabled_count = app
         .providers
         .iter()
-        .filter(|provider| provider_is_enabled(provider))
+        .filter(|provider| provider.is_enabled())
         .count();
     let provider_count = app.providers.len();
     let provider_rows: Vec<AnyElement> = app
@@ -436,7 +429,7 @@ fn render_sidebar_provider_row(
     cx: &App,
 ) -> AnyElement {
     let provider_id = provider.config.id;
-    let enabled = provider_is_enabled(provider);
+    let enabled = provider.is_enabled();
     let target = SettingsPane::Provider(provider_id);
     let theme = cx.theme();
     let icon_color = if enabled {
@@ -936,7 +929,7 @@ fn render_provider_pane(
     cx: &mut Context<AgentStatsApp>,
 ) -> AnyElement {
     let provider_id = provider.config.id;
-    let enabled = provider_is_enabled(provider);
+    let enabled = provider.is_enabled();
     let payload = provider.payload.as_ref();
     let usage = payload.and_then(|payload| payload.usage.as_ref());
     let now = OffsetDateTime::now_utc();

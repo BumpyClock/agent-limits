@@ -31,7 +31,6 @@ pub(crate) struct TrayMenuState {
     pub(crate) switch_account: Option<MenuId>,
     pub(crate) dashboard: Option<MenuId>,
     pub(crate) status_page: Option<MenuId>,
-    pub(crate) open_preview: Option<MenuId>,
     pub(crate) open_window: MenuId,
     pub(crate) settings: MenuId,
     pub(crate) about: MenuId,
@@ -130,15 +129,6 @@ pub(crate) fn build_tray_menu(
         None
     };
 
-    #[cfg(target_os = "linux")]
-    let open_preview = {
-        let item = MenuItem::with_id("tray-open-preview", "Open Preview", true, None);
-        menu.append(&item).context("append open preview")?;
-        Some(item.id().clone())
-    };
-    #[cfg(not(target_os = "linux"))]
-    let open_preview = None;
-
     let open_window = MenuItem::with_id("tray-open-window", "Open Window", true, None);
     menu.append(&open_window).context("append open window")?;
 
@@ -172,7 +162,6 @@ pub(crate) fn build_tray_menu(
         switch_account,
         dashboard,
         status_page,
-        open_preview,
         open_window: open_window.id().clone(),
         settings: settings_item.id().clone(),
         about: about_item.id().clone(),
@@ -189,7 +178,7 @@ pub(crate) fn build_snapshots(
 ) -> Vec<TrayProviderSnapshot> {
     providers
         .iter()
-        .filter(|provider| provider_is_enabled(provider))
+        .filter(|provider| provider.is_enabled())
         .map(|provider| {
             let provider_key = provider.config.id.to_string();
             let payload = snapshot.payloads.get(&provider_key).cloned();
@@ -301,12 +290,4 @@ fn build_preview_lines(
     }
 
     lines
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-fn provider_is_enabled(provider: &ProviderState) -> bool {
-    provider
-        .config
-        .enabled
-        .unwrap_or(provider.metadata.default_enabled)
 }
