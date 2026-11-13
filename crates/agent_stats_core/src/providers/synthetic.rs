@@ -11,14 +11,6 @@ use time::OffsetDateTime;
 pub struct SyntheticProvider;
 
 impl Provider for SyntheticProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Synthetic
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Synthetic"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

@@ -44,14 +44,6 @@ fn resolve_token(config: &ProviderConfig) -> Result<String, ProviderErrorPayload
 pub struct ZaiProvider;
 
 impl Provider for ZaiProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Zai
-    }
-
-    fn display_name(&self) -> &'static str {
-        "z.ai"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

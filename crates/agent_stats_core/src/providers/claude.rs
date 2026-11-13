@@ -20,14 +20,6 @@ use time::OffsetDateTime;
 pub struct ClaudeProvider;
 
 impl Provider for ClaudeProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Claude
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Claude"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

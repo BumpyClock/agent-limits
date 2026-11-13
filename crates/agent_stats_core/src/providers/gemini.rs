@@ -26,14 +26,6 @@ const REQUEST_TIMEOUT_MS: u64 = 10_000;
 pub struct GeminiProvider;
 
 impl Provider for GeminiProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Gemini
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Gemini"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

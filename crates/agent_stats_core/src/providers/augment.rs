@@ -14,14 +14,6 @@ const SUBSCRIPTION_ENDPOINT: &str = "https://app.augmentcode.com/api/subscriptio
 pub struct AugmentProvider;
 
 impl Provider for AugmentProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Augment
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Augment"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

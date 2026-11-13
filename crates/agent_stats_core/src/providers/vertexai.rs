@@ -18,14 +18,6 @@ const USAGE_WINDOW_SECONDS: i64 = 24 * 60 * 60;
 pub struct VertexAIProvider;
 
 impl Provider for VertexAIProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::VertexAI
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Vertex AI"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

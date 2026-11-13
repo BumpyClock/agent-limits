@@ -339,14 +339,6 @@ impl AppConfig {
         })
     }
 
-    pub fn provider_map(&self) -> HashMap<ProviderId, ProviderConfig> {
-        self.providers
-            .iter()
-            .cloned()
-            .map(|provider| (provider.id, provider))
-            .collect()
-    }
-
     pub fn normalize(&mut self) {
         let mut seen = HashSet::new();
         let mut ordered = Vec::new();

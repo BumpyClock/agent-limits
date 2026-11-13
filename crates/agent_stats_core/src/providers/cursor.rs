@@ -16,14 +16,6 @@ const REQUEST_USAGE_ENDPOINT: &str = "https://cursor.com/api/usage";
 pub struct CursorProvider;
 
 impl Provider for CursorProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Cursor
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Cursor"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

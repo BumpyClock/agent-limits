@@ -14,14 +14,6 @@ const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 pub struct AmpProvider;
 
 impl Provider for AmpProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Amp
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Amp"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

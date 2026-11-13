@@ -13,14 +13,6 @@ const BASE_URL: &str = "https://app.factory.ai";
 pub struct FactoryProvider;
 
 impl Provider for FactoryProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Factory
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Factory"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

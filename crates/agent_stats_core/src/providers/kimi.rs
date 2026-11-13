@@ -17,14 +17,6 @@ const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 pub struct KimiProvider;
 
 impl Provider for KimiProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Kimi
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Kimi"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

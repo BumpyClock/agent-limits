@@ -13,14 +13,6 @@ const CREDITS_URL: &str = "https://kimi-k2.ai/api/user/credits";
 pub struct KimiK2Provider;
 
 impl Provider for KimiK2Provider {
-    fn id(&self) -> ProviderId {
-        ProviderId::KimiK2
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Kimi K2"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

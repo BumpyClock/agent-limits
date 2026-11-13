@@ -18,14 +18,6 @@ use time::OffsetDateTime;
 pub struct CodexProvider;
 
 impl Provider for CodexProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Codex
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Codex"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

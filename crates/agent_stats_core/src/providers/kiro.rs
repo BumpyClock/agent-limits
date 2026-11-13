@@ -13,14 +13,6 @@ use time::{Duration, OffsetDateTime};
 pub struct KiroProvider;
 
 impl Provider for KiroProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Kiro
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Kiro"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

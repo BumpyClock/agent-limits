@@ -963,12 +963,6 @@ impl SessionCache {
             false
         }
     }
-    pub fn clear_scope(&mut self, provider: &str, account: &str) {
-        self.entries
-            .retain(|(entry_provider, entry_account, _), _| {
-                entry_provider != provider || entry_account != account
-            });
-    }
 }
 
 #[cfg(test)]

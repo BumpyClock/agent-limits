@@ -55,8 +55,6 @@ impl ProviderFetchContext {
 }
 
 pub trait Provider: Send + Sync {
-    fn id(&self) -> ProviderId;
-    fn display_name(&self) -> &'static str;
     fn fetch(
         &self,
         context: &ProviderFetchContext,
@@ -64,19 +62,10 @@ pub trait Provider: Send + Sync {
 }
 
 struct StubProvider {
-    id: ProviderId,
     display_name: &'static str,
 }
 
 impl Provider for StubProvider {
-    fn id(&self) -> ProviderId {
-        self.id
-    }
-
-    fn display_name(&self) -> &'static str {
-        self.display_name
-    }
-
     fn fetch(
         &self,
         _context: &ProviderFetchContext,
@@ -103,7 +92,7 @@ impl ProviderRegistry {
                 .get(&id)
                 .map(|metadata| metadata.display_name)
                 .unwrap_or("Unknown");
-            Arc::new(StubProvider { id, display_name })
+            Arc::new(StubProvider { display_name })
         })
     }
 }
@@ -151,60 +140,4 @@ pub fn registry() -> &'static ProviderRegistry {
             metadata,
         }
     })
-}
-
-#[cfg(test)]
-mod expansion_api_01;
-
-#[cfg(test)]
-mod expansion_api_02;
-
-#[cfg(test)]
-mod expansion_api_03;
-
-#[cfg(test)]
-mod expansion_api_04;
-
-#[cfg(test)]
-mod expansion_api_05;
-
-#[cfg(test)]
-mod expansion_api_06;
-
-#[cfg(test)]
-mod expansion_api_07;
-
-#[cfg(test)]
-mod expansion_api_08;
-
-#[cfg(test)]
-mod expansion_api_09;
-
-#[cfg(test)]
-mod expansion_api_10;
-
-#[cfg(test)]
-#[test]
-fn expansion_factories_have_unique_named_providers() {
-    let factories = [
-        expansion_api_01::providers,
-        expansion_api_02::providers,
-        expansion_api_03::providers,
-        expansion_api_04::providers,
-        expansion_api_05::providers,
-        expansion_api_06::providers,
-        expansion_api_07::providers,
-        expansion_api_08::providers,
-        expansion_api_09::providers,
-        expansion_api_10::providers,
-    ];
-    let mut identifiers = std::collections::HashSet::new();
-    for factory in factories {
-        let providers = factory();
-        assert!(!providers.is_empty());
-        for provider in providers {
-            assert!(identifiers.insert(provider.id()), "duplicate provider");
-            assert!(!provider.display_name().trim().is_empty());
-        }
-    }
 }

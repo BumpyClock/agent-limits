@@ -44,14 +44,6 @@ const VSCODE_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
 pub struct CopilotProvider;
 
 impl Provider for CopilotProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Copilot
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Copilot"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

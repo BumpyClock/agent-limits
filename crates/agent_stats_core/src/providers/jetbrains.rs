@@ -13,14 +13,6 @@ use time::{Duration, OffsetDateTime};
 pub struct JetBrainsProvider;
 
 impl Provider for JetBrainsProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::JetBrains
-    }
-
-    fn display_name(&self) -> &'static str {
-        "JetBrains AI"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,
@@ -1142,18 +1134,6 @@ mod tests {
         assert_eq!(error.code, 1);
         assert_eq!(error.message, "Test error message");
         assert_eq!(error.kind, Some("provider".to_string()));
-    }
-
-    #[test]
-    fn test_jetbrains_provider_id() {
-        let provider = JetBrainsProvider;
-        assert_eq!(provider.id(), ProviderId::JetBrains);
-    }
-
-    #[test]
-    fn test_jetbrains_provider_display_name() {
-        let provider = JetBrainsProvider;
-        assert_eq!(provider.display_name(), "JetBrains AI");
     }
 
     #[test]

@@ -15,14 +15,6 @@ const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 pub struct MiniMaxProvider;
 
 impl Provider for MiniMaxProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::MiniMax
-    }
-
-    fn display_name(&self) -> &'static str {
-        "MiniMax"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

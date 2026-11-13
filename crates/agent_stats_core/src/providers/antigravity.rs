@@ -15,14 +15,6 @@ pub struct AntigravityProvider;
 const DEFAULT_TIMEOUT_SECS: u64 = 8;
 
 impl Provider for AntigravityProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::Antigravity
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Antigravity"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,

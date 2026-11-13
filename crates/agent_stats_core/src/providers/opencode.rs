@@ -22,14 +22,6 @@ const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 pub struct OpenCodeProvider;
 
 impl Provider for OpenCodeProvider {
-    fn id(&self) -> ProviderId {
-        ProviderId::OpenCode
-    }
-
-    fn display_name(&self) -> &'static str {
-        "OpenCode"
-    }
-
     fn fetch(
         &self,
         context: &ProviderFetchContext,
