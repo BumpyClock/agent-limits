@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -33,11 +34,11 @@ impl RefreshCadence {
     pub fn label(&self) -> &'static str {
         match self {
             RefreshCadence::Manual => "Manual",
-            RefreshCadence::OneMinute => "1m",
-            RefreshCadence::TwoMinutes => "2m",
-            RefreshCadence::FiveMinutes => "5m",
-            RefreshCadence::FifteenMinutes => "15m",
-            RefreshCadence::ThirtyMinutes => "30m",
+            RefreshCadence::OneMinute => "1 min",
+            RefreshCadence::TwoMinutes => "2 min",
+            RefreshCadence::FiveMinutes => "5 min",
+            RefreshCadence::FifteenMinutes => "15 min",
+            RefreshCadence::ThirtyMinutes => "30 min",
         }
     }
 }
@@ -71,23 +72,83 @@ impl Default for AppSettings {
 impl AppSettings {
     pub fn load() -> Self {
         let path = settings_path();
-        if let Ok(contents) = fs::read_to_string(&path) {
-            if let Ok(settings) = serde_json::from_str(&contents) {
-                return settings;
-            }
+        if let Ok(contents) = fs::read_to_string(&path)
+            && let Ok(settings) = serde_json::from_str(&contents)
+        {
+            return settings;
         }
         Self::default()
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = settings_path();
+        self.save_to(&settings_path())
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
+        ensure_parent_dir(path)?;
+        let contents = serde_json::to_vec_pretty(self)?;
+        let temporary_path = path.with_file_name(format!(".settings-{}.tmp", uuid::Uuid::new_v4()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary_path).with_context(|| {
+            format!("Failed to create settings at {}", temporary_path.display())
+        })?;
+        let result = (|| {
+            file.write_all(&contents)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary_path, path)
+                .with_context(|| format!("Failed to replace settings at {}", path.display()))
+        })();
+        if result.is_err()
+            && let Err(error) = fs::remove_file(&temporary_path)
+        {
+            log::error!(
+                "Failed to remove temporary settings at {}: {error}",
+                temporary_path.display()
+            );
+        }
+        result
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsWindowState {
+    #[serde(default)]
+    pub selected_pane: Option<String>,
+}
+
+impl SettingsWindowState {
+    pub fn load() -> Self {
+        fs::read_to_string(settings_window_state_path())
+            .ok()
+            .and_then(|contents| serde_json::from_str(&contents).ok())
+            .unwrap_or_default()
+    }
+
+    // Pane navigation must not broadcast preference changes to other windows.
+    pub fn save(&self) -> Result<()> {
+        let path = settings_window_state_path();
         ensure_parent_dir(&path)?;
         let contents = serde_json::to_string_pretty(self)?;
-        fs::write(&path, contents)
-            .with_context(|| format!("Failed to write settings to {}", path.display()))?;
-        set_private_permissions(&path)?;
+        fs::write(&path, contents).with_context(|| {
+            format!(
+                "Failed to write settings window state to {}",
+                path.display()
+            )
+        })?;
         Ok(())
     }
+}
+
+fn settings_window_state_path() -> PathBuf {
+    settings_path().with_file_name("settings-window.json")
 }
 
 fn default_alert_threshold_percent() -> f64 {
@@ -114,16 +175,70 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn set_private_permissions(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let permissions = fs::Permissions::from_mode(0o600);
-    fs::set_permissions(path, permissions)
-        .with_context(|| format!("Failed to set permissions for {}", path.display()))?;
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::{AppSettings, SettingsWindowState};
 
-#[cfg(not(unix))]
-fn set_private_permissions(_path: &Path) -> Result<()> {
-    Ok(())
+    #[test]
+    fn settings_save_preserves_fractional_threshold_and_private_permissions() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("settings.json");
+        let settings = AppSettings {
+            alert_threshold_percent: 12.75,
+            ..Default::default()
+        };
+        settings.save_to(&path).expect("settings saved");
+        let saved: AppSettings =
+            serde_json::from_slice(&std::fs::read(&path).expect("read settings"))
+                .expect("parse settings");
+        assert_eq!(saved.alert_threshold_percent, 12.75);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path)
+                    .expect("metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn failed_settings_replace_keeps_existing_target_and_cleans_temporary_file() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let target = directory.path().join("settings.json");
+        std::fs::create_dir(&target).expect("blocking directory");
+        std::fs::write(target.join("existing"), "unchanged").expect("existing data");
+        assert!(AppSettings::default().save_to(&target).is_err());
+        assert_eq!(
+            std::fs::read_to_string(target.join("existing")).expect("existing data"),
+            "unchanged"
+        );
+        assert_eq!(
+            std::fs::read_dir(directory.path())
+                .expect("directory")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn settings_window_state_tolerates_missing_pane() {
+        let state: SettingsWindowState = serde_json::from_str("{}").expect("parses");
+        assert_eq!(state.selected_pane, None);
+    }
+
+    #[test]
+    fn settings_window_state_round_trips_pane_token() {
+        let state = SettingsWindowState {
+            selected_pane: Some("provider:claude".to_string()),
+        };
+        let json = serde_json::to_string(&state).expect("serializes");
+        assert!(json.contains("selectedPane"));
+        let parsed: SettingsWindowState = serde_json::from_str(&json).expect("parses");
+        assert_eq!(parsed, state);
+    }
 }

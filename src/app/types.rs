@@ -42,6 +42,7 @@ pub(crate) enum CopilotDeviceFlowState {
         verification_uri: String,
         device_code: String,
         interval: u64,
+        expires_at: std::time::Instant,
     },
     Polling {
         user_code: String,

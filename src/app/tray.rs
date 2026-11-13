@@ -1,42 +1,53 @@
+#[cfg(not(target_os = "linux"))]
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+#[path = "tray_linux.rs"]
+mod linux;
+
+#[cfg(not(target_os = "linux"))]
 use anyhow::{Context as _, Result};
-use gpui::{App, Bounds, Global, Pixels, point, px, size};
+use gpui::{App, Global};
+#[cfg(not(target_os = "linux"))]
+use gpui::{Bounds, Pixels, point, px, size};
+#[cfg(not(target_os = "linux"))]
 use time::OffsetDateTime;
 
-use super::state::AgentStatsApp;
-use crate::app::{About, APP_TITLE, Refresh};
+use super::state::{AgentStatsApp, SharedUsageSnapshot};
+use super::types::ProviderState;
+#[cfg(not(target_os = "linux"))]
+use crate::app::{APP_TITLE, About, Refresh};
 use crate::settings::AppSettings;
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::tray_menu::{
     TrayMenuState, TrayProviderSnapshot, active_provider_dashboard, active_provider_status,
     build_snapshots, build_tray_menu,
 };
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use tray_icon::{
-    dpi,
-    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    menu::MenuEvent,
+    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent, dpi, menu::MenuEvent,
 };
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const TRAY_ID: &str = "agent-stats-tray";
 
 #[derive(Default)]
 pub(crate) struct TrayController {
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    tray_icon: Option<TrayIcon>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
+    _linux_task: Option<gpui::Task<()>>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    _tray_icon: Option<TrayIcon>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     menu_state: Option<TrayMenuState>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     snapshots: Vec<TrayProviderSnapshot>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     active_provider: Option<agent_stats_core::provider_metadata::ProviderId>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     refreshing: bool,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     settings: Option<AppSettings>,
 }
 
@@ -44,7 +55,9 @@ impl Global for TrayController {}
 
 impl TrayController {
     pub(crate) fn init(cx: &mut App) {
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        #[cfg(target_os = "linux")]
+        linux::init(cx);
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let result = init_tray(cx);
             if let Err(error) = result {
@@ -53,10 +66,14 @@ impl TrayController {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    fn update_from_app(&mut self, app: &AgentStatsApp) {
-        let settings = app.settings.clone();
-        let snapshots = build_snapshots(&app.providers);
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn update_from_snapshot(
+        &mut self,
+        snapshot: &SharedUsageSnapshot,
+        providers: &[ProviderState],
+        settings: &AppSettings,
+    ) {
+        let snapshots = build_snapshots(providers, snapshot);
         let provider_ids: Vec<_> = snapshots.iter().map(|snap| snap.id).collect();
         let active_provider = self
             .active_provider
@@ -65,15 +82,15 @@ impl TrayController {
 
         self.snapshots = snapshots;
         self.active_provider = active_provider;
-        self.refreshing = app.refreshing;
+        self.refreshing = snapshot.refreshing;
         self.settings = Some(settings.clone());
 
-        if let Err(error) = self.rebuild_menu(&settings) {
+        if let Err(error) = self.rebuild_menu(settings) {
             log::error!("Tray menu rebuild failed: {error}");
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn rebuild_menu(&mut self, settings: &AppSettings) -> Result<()> {
         let now = OffsetDateTime::now_utc();
         let (menu, menu_state) = build_tray_menu(
@@ -84,15 +101,20 @@ impl TrayController {
             now,
         )?;
 
+        // tray-icon 0.21 keeps any attached menu on the NSStatusItem, and AppKit then pops that
+        // native menu on every click before the GPUI popover can open.
+        #[cfg(not(target_os = "macos"))]
         if let Some(tray_icon) = self.tray_icon.as_ref() {
             tray_icon.set_menu(Some(Box::new(menu)));
         }
+        #[cfg(target_os = "macos")]
+        drop(menu);
 
         self.menu_state = Some(menu_state);
         Ok(())
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn handle_menu_event(&mut self, event_id: tray_icon::menu::MenuId) -> TrayMenuAction {
         let Some(menu_state) = self.menu_state.as_ref() else {
             return TrayMenuAction::None;
@@ -104,10 +126,10 @@ impl TrayController {
             .find(|tab| *tab.item.id() == event_id)
         {
             self.active_provider = Some(tab.id);
-            if let Some(settings) = self.settings.clone() {
-                if let Err(error) = self.rebuild_menu(&settings) {
-                    log::error!("Tray menu rebuild failed: {error}");
-                }
+            if let Some(settings) = self.settings.clone()
+                && let Err(error) = self.rebuild_menu(&settings)
+            {
+                log::error!("Tray menu rebuild failed: {error}");
             }
             return TrayMenuAction::None;
         }
@@ -170,18 +192,28 @@ impl TrayController {
     }
 }
 
-pub(crate) fn sync_tray_from_app(app: &AgentStatsApp, cx: &mut App) {
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) fn sync_tray_from_app(_app: &AgentStatsApp, cx: &mut App) {
+    // Legacy view callers must not overwrite the tray with a lagging view projection.
+    super::state::sync_tray(cx);
+}
+
+pub(crate) fn sync_tray_from_snapshot(
+    _snapshot: &SharedUsageSnapshot,
+    _providers: &[ProviderState],
+    _settings: &AppSettings,
+    _cx: &mut App,
+) {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        if cx.try_global::<TrayController>().is_none() {
+        if _cx.try_global::<TrayController>().is_none() {
             return;
         }
-        let controller = cx.global_mut::<TrayController>();
-        controller.update_from_app(app);
+        let controller = _cx.global_mut::<TrayController>();
+        controller.update_from_snapshot(_snapshot, _providers, _settings);
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 enum TrayMenuAction {
     None,
     Refresh,
@@ -195,20 +227,28 @@ enum TrayMenuAction {
     Quit,
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn init_tray(cx: &mut App) -> Result<()> {
     let settings = AppSettings::load();
-    let (menu, menu_state) = build_tray_menu(&[], None, &settings, false, OffsetDateTime::now_utc())?;
+    let (menu, menu_state) =
+        build_tray_menu(&[], None, &settings, false, OffsetDateTime::now_utc())?;
     let icon = load_tray_icon()?;
     let mut builder = TrayIconBuilder::new()
         .with_id(TRAY_ID)
         .with_icon(icon)
-        .with_tooltip(APP_TITLE)
-        .with_menu(Box::new(menu));
+        .with_tooltip(APP_TITLE);
 
+    // See rebuild_menu: an attached menu would replace the GPUI popover on macOS.
     #[cfg(target_os = "macos")]
     {
-        builder = builder.with_icon_as_template(true).with_menu_on_left_click(false);
+        drop(menu);
+        builder = builder
+            .with_icon_as_template(true)
+            .with_menu_on_left_click(false);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.with_menu(Box::new(menu));
     }
 
     #[cfg(target_os = "windows")]
@@ -216,23 +256,20 @@ fn init_tray(cx: &mut App) -> Result<()> {
         builder = builder.with_menu_on_left_click(false);
     }
 
-    #[cfg(target_os = "linux")]
-    {
-        builder = builder.with_menu_on_left_click(true);
-    }
-
     let tray_icon = builder.build().context("create tray icon")?;
-    let mut controller = TrayController::default();
-    controller.tray_icon = Some(tray_icon);
-    controller.menu_state = Some(menu_state.clone());
-    controller.settings = Some(settings);
+    let controller = TrayController {
+        _tray_icon: Some(tray_icon),
+        menu_state: Some(menu_state.clone()),
+        settings: Some(settings),
+        ..Default::default()
+    };
     cx.set_global(controller);
 
     start_tray_event_loop(cx);
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn start_tray_event_loop(cx: &mut App) {
     cx.spawn(move |cx: &mut gpui::AsyncApp| {
         let cx = cx.clone();
@@ -249,7 +286,7 @@ fn start_tray_event_loop(cx: &mut App) {
     .detach();
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn handle_menu_events(cx: &gpui::AsyncApp) {
     while let Ok(event) = MenuEvent::receiver().try_recv() {
         let event_id = event.id;
@@ -297,7 +334,7 @@ fn handle_menu_events(cx: &gpui::AsyncApp) {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn handle_tray_events(cx: &gpui::AsyncApp) {
     #[cfg(not(target_os = "windows"))]
     let _ = cx;
@@ -311,10 +348,23 @@ fn handle_tray_events(cx: &gpui::AsyncApp) {
                 position,
                 ..
             } => {
-                if button == MouseButton::Left && button_state == MouseButtonState::Up {
+                // macOS has no attached native menu, so a secondary click opens the same popover,
+                // as CodexBar's status item does.
+                #[cfg(target_os = "macos")]
+                let opens_popover = button_state == MouseButtonState::Up
+                    && matches!(button, MouseButton::Left | MouseButton::Right);
+                #[cfg(not(target_os = "macos"))]
+                let opens_popover =
+                    button == MouseButton::Left && button_state == MouseButtonState::Up;
+                if opens_popover {
                     #[cfg(any(target_os = "macos", target_os = "windows"))]
                     cx.update(move |cx| {
-                        super::toggle_preview_window_at(tray_click_to_bounds(rect, position, cx), cx);
+                        // The popover closes on focus loss, so it must open in an active app.
+                        cx.activate(true);
+                        super::toggle_preview_window_at(
+                            tray_click_to_bounds(rect, position, cx),
+                            cx,
+                        );
                     });
                 }
             }
@@ -327,7 +377,7 @@ fn handle_tray_events(cx: &gpui::AsyncApp) {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn load_tray_icon() -> Result<tray_icon::Icon> {
     let bytes = include_bytes!("../../assets/icon.png");
     let image = image::load_from_memory(bytes).context("decode tray icon")?;
@@ -337,7 +387,30 @@ fn load_tray_icon() -> Result<tray_icon::Icon> {
     tray_icon::Icon::from_rgba(rgba.into_raw(), width, height).context("build tray icon")
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+/// tray-icon reports the status item window frame, which spans the whole menu bar height (22-24pt,
+/// or 33-37pt beside a notch) in backing pixels. macOS backing scales are only 1x or 2x, and no 1x
+/// menu bar reaches 44px, so that height decides the scale.
+#[cfg(target_os = "macos")]
+fn tray_click_to_bounds(
+    rect: tray_icon::Rect,
+    _position: dpi::PhysicalPosition<f64>,
+    _cx: &App,
+) -> Bounds<Pixels> {
+    let scale = if rect.size.height >= 44 { 2.0 } else { 1.0 };
+    let bounds = tray_bounds_from_scale(rect, scale);
+    if tray_log_enabled() {
+        log::info!(
+            "tray click: rect=({},{} {}x{}), scale={scale}, anchor={bounds:?}",
+            rect.position.x,
+            rect.position.y,
+            rect.size.width,
+            rect.size.height,
+        );
+    }
+    bounds
+}
+
+#[cfg(target_os = "windows")]
 fn tray_click_to_bounds(
     rect: tray_icon::Rect,
     position: dpi::PhysicalPosition<f64>,
@@ -397,6 +470,7 @@ fn tray_click_to_bounds(
     tray_anchor_from_click(click_point, size)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn tray_bounds_from_scale(rect: tray_icon::Rect, scale: f32) -> Bounds<Pixels> {
     let origin = point(
         px(rect.position.x as f32 / scale),
@@ -409,6 +483,7 @@ fn tray_bounds_from_scale(rect: tray_icon::Rect, scale: f32) -> Bounds<Pixels> {
     Bounds::new(origin, size)
 }
 
+#[cfg(target_os = "windows")]
 fn tray_scale_candidates(rect: tray_icon::Rect) -> Vec<f32> {
     let mut candidates = vec![1.0, tray_scale_factor(rect)];
     candidates.extend(tray_common_scales().iter().copied());
@@ -424,13 +499,9 @@ fn tray_scale_candidates(rect: tray_icon::Rect) -> Vec<f32> {
     candidates
 }
 
+#[cfg(target_os = "windows")]
 fn tray_common_scales() -> &'static [f32] {
     &[1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
-}
-
-#[cfg(target_os = "macos")]
-fn tray_scale_bases() -> &'static [f32] {
-    &[22.0, 24.0]
 }
 
 #[cfg(target_os = "windows")]
@@ -438,26 +509,12 @@ fn tray_scale_bases() -> &'static [f32] {
     &[16.0, 20.0]
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn tray_scale_bases() -> &'static [f32] {
-    &[22.0]
-}
-
-#[cfg(target_os = "macos")]
-fn tray_target_icon_height() -> f32 {
-    22.0
-}
-
 #[cfg(target_os = "windows")]
 fn tray_target_icon_height() -> f32 {
     16.0
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn tray_target_icon_height() -> f32 {
-    22.0
-}
-
+#[cfg(target_os = "windows")]
 fn tray_scale_score(
     click_point: gpui::Point<Pixels>,
     display_bounds: Bounds<Pixels>,
@@ -474,24 +531,21 @@ fn tray_scale_score(
     let edge_distance = {
         let right = display_bounds.origin.x + display_bounds.size.width;
         let top = display_bounds.origin.y;
-        f32::from((right - click_point.x).abs())
-            + f32::from((click_point.y - top).abs())
+        f32::from((right - click_point.x).abs()) + f32::from((click_point.y - top).abs())
     };
 
     #[cfg(target_os = "windows")]
     let edge_distance = {
         let right = display_bounds.origin.x + display_bounds.size.width;
         let bottom = display_bounds.origin.y + display_bounds.size.height;
-        f32::from((right - click_point.x).abs())
-            + f32::from((bottom - click_point.y).abs())
+        f32::from((right - click_point.x).abs()) + f32::from((bottom - click_point.y).abs())
     };
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let edge_distance = {
         let right = display_bounds.origin.x + display_bounds.size.width;
         let top = display_bounds.origin.y;
-        f32::from((right - click_point.x).abs())
-            + f32::from((click_point.y - top).abs())
+        f32::from((right - click_point.x).abs()) + f32::from((click_point.y - top).abs())
     };
 
     if tray_log_enabled() {
@@ -508,6 +562,7 @@ fn tray_scale_score(
     edge_distance + (size_error * 0.5) + out_of_bounds + display_penalty
 }
 
+#[cfg(target_os = "windows")]
 fn distance_to_bounds(point: gpui::Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
     let left = bounds.origin.x;
     let right = bounds.origin.x + bounds.size.width;
@@ -533,13 +588,12 @@ fn distance_to_bounds(point: gpui::Point<Pixels>, bounds: Bounds<Pixels>) -> f32
     dx + dy
 }
 
+#[cfg(target_os = "windows")]
 fn tray_click_point(position: dpi::PhysicalPosition<f64>, scale: f32) -> gpui::Point<Pixels> {
-    point(
-        px(position.x as f32 / scale),
-        px(position.y as f32 / scale),
-    )
+    point(px(position.x as f32 / scale), px(position.y as f32 / scale))
 }
 
+#[cfg(target_os = "windows")]
 fn tray_anchor_from_click(
     click_point: gpui::Point<Pixels>,
     size: gpui::Size<Pixels>,
@@ -550,6 +604,7 @@ fn tray_anchor_from_click(
     Bounds::new(origin, size)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn tray_log_enabled() -> bool {
     match std::env::var("AGENT_STATS_TRAY_LOG") {
         Ok(value) => value != "0",
@@ -557,14 +612,8 @@ fn tray_log_enabled() -> bool {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "windows")]
 fn tray_scale_factor(rect: tray_icon::Rect) -> f32 {
-    #[cfg(target_os = "macos")]
-    {
-        let raw = rect.size.height as f32 / 22.0;
-        return raw.clamp(1.0, 3.0);
-    }
-
     #[cfg(target_os = "windows")]
     {
         let raw = rect.size.height as f32 / 16.0;

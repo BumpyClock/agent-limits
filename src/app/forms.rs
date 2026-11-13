@@ -204,6 +204,14 @@ pub(crate) fn provider_settings_spec(provider_id: ProviderId) -> ProviderSetting
             show_workspace_id: false,
             show_alert_threshold: true,
         },
+        _ => ProviderSettingsSpec {
+            source_modes: &[],
+            show_cookie_header: false,
+            show_api_key: false,
+            show_region: false,
+            show_workspace_id: false,
+            show_alert_threshold: false,
+        },
     }
 }
 
@@ -226,7 +234,7 @@ pub(crate) fn build_provider_forms(
     for provider in &config.providers {
         let alert_threshold_value = provider
             .alert_threshold_percent
-            .map(|value| format!("{value:.0}"));
+            .map(|value| value.to_string());
         let cookie_header = build_input_state(
             window,
             cx,
@@ -247,7 +255,7 @@ pub(crate) fn build_provider_forms(
             window,
             cx,
             alert_threshold_value.as_deref(),
-            "Default threshold (%)",
+            "Global",
             false,
         );
         let source_mode = provider.source.clone().unwrap_or(ProviderSourceMode::Auto);
@@ -275,7 +283,7 @@ pub(crate) fn build_token_account_forms(
     let mut forms = HashMap::new();
     for provider in &config.providers {
         if let Some(support) = token_account_support(provider.id) {
-            let label = build_input_state(window, cx, None, "Account label", false);
+            let label = build_input_state(window, cx, None, "Label", false);
             let token = build_input_state(window, cx, None, support.placeholder, true);
             forms.insert(provider.id, TokenAccountForm { label, token });
         }
@@ -301,4 +309,84 @@ pub(crate) fn build_input_state(
         }
         state
     })
+}
+
+pub(crate) fn sync_provider_forms(
+    forms: &mut HashMap<ProviderId, ProviderSettingsForm>,
+    previous: &AppConfig,
+    committed: &AppConfig,
+    window: &mut Window,
+    cx: &mut Context<AgentStatsApp>,
+) {
+    for provider in &committed.providers {
+        let Some(previous) = previous
+            .providers
+            .iter()
+            .find(|entry| entry.id == provider.id)
+        else {
+            continue;
+        };
+        let Some(form) = forms.get_mut(&provider.id) else {
+            continue;
+        };
+        if form.source_mode == previous.source.clone().unwrap_or(ProviderSourceMode::Auto) {
+            form.source_mode = provider.source.clone().unwrap_or(ProviderSourceMode::Auto);
+        }
+        let previous_threshold = previous
+            .alert_threshold_percent
+            .map(|value| value.to_string());
+        let threshold = provider
+            .alert_threshold_percent
+            .map(|value| value.to_string());
+        for (input, previous, committed) in [
+            (
+                &form.api_key,
+                previous.api_key.as_deref(),
+                provider.api_key.as_deref(),
+            ),
+            (
+                &form.cookie_header,
+                previous.cookie_header.as_deref(),
+                provider.cookie_header.as_deref(),
+            ),
+            (
+                &form.region,
+                previous.region.as_deref(),
+                provider.region.as_deref(),
+            ),
+            (
+                &form.workspace_id,
+                previous.workspace_id.as_deref(),
+                provider.workspace_id.as_deref(),
+            ),
+            (
+                &form.alert_threshold_percent,
+                previous_threshold.as_deref(),
+                threshold.as_deref(),
+            ),
+        ] {
+            if should_sync_draft(&input.read(cx).value(), previous.unwrap_or("")) {
+                input.update(cx, |state, cx| {
+                    state.set_value(committed.unwrap_or(""), window, cx)
+                });
+            }
+        }
+    }
+}
+
+pub(crate) fn should_sync_draft(draft: &str, previous: &str) -> bool {
+    draft == previous
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_sync_draft;
+
+    #[test]
+    fn committed_updates_replace_clean_fields_but_preserve_unrelated_drafts() {
+        assert!(should_sync_draft("10.25", "10.25"));
+        assert!(!should_sync_draft("17.75", "10.25"));
+        assert!(!should_sync_draft("", "saved-token"));
+        assert!(!should_sync_draft("draft-token", ""));
+    }
 }

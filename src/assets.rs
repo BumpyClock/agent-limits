@@ -77,16 +77,39 @@ impl AssetSource for Assets {
             "providers/ProviderIcon-zai.svg" => {
                 &include_bytes!("../assets/providers/ProviderIcon-zai.svg")[..]
             }
-            _ => return Ok(None),
+            _ => return gpui_kit::assets::AllAssets.load(path),
         };
         Ok(Some(Cow::Borrowed(bytes)))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        Ok(PROVIDER_ICON_PATHS
+        let mut entries: Vec<SharedString> = PROVIDER_ICON_PATHS
             .iter()
             .filter(|entry| entry.starts_with(path))
             .map(|entry| SharedString::from(*entry))
-            .collect())
+            .collect();
+        entries.extend(gpui_kit::assets::AllAssets.list(path)?);
+        Ok(entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Assets, PROVIDER_ICON_PATHS};
+    use gpui::AssetSource;
+
+    #[test]
+    fn provider_icons_load() {
+        for path in PROVIDER_ICON_PATHS {
+            assert!(matches!(Assets.load(path), Ok(Some(_))), "{path}");
+        }
+    }
+
+    #[test]
+    fn popover_component_icons_load() {
+        for icon in crate::app::popover_icon_names() {
+            let path = icon.path();
+            assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
+        }
     }
 }

@@ -12,20 +12,26 @@ pub(crate) fn init_notifications() {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn post_limit_notification(title: &str, body: &str) {
-    let result = notify_rust::Notification::new()
+pub(crate) fn post_limit_notification(title: &str, body: &str) -> anyhow::Result<()> {
+    notify_rust::Notification::new()
         .summary(title)
         .body(body)
-        .show();
-    if let Err(error) = result {
-        log::error!("Failed to deliver notification: {error}");
-    }
+        .show()?;
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(crate) fn init_notifications() {}
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(crate) fn post_limit_notification(title: &str, body: &str) {
-    let _ = (title, body);
+pub(crate) fn post_limit_notification(title: &str, body: &str) -> anyhow::Result<()> {
+    anyhow::bail!("Limit notifications are unsupported on this platform ({title}: {body})")
+}
+
+#[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
+mod tests {
+    #[test]
+    fn unsupported_delivery_is_not_reported_as_success() {
+        assert!(super::post_limit_notification("limit low", "5% remaining").is_err());
+    }
 }

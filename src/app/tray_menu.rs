@@ -9,9 +9,9 @@ use agent_stats_core::provider_metadata::{
 };
 
 use super::forms::provider_settings_spec;
+use super::state::SharedUsageSnapshot;
 use super::tray_format::{
-    build_account_line, format_cost_line, format_credits_line, format_rate_line,
-    format_updated_line, trim_menu_text,
+    build_account_line, format_cost_line, format_credits_line, format_updated_line, trim_menu_text,
 };
 use super::types::ProviderState;
 use crate::settings::AppSettings;
@@ -45,6 +45,7 @@ pub(crate) struct TrayProviderSnapshot {
     pub(crate) usage: Option<UsageSnapshot>,
     pub(crate) credits: Option<CreditsSnapshot>,
     pub(crate) error: Option<ProviderErrorPayload>,
+    pub(crate) refreshing: bool,
     pub(crate) has_account_switch: bool,
     pub(crate) dashboard_url: Option<String>,
     pub(crate) status_url: Option<String>,
@@ -72,7 +73,10 @@ pub(crate) fn build_tray_menu(
         );
         menu.append(&item)
             .with_context(|| format!("append provider tab {}", snapshot.id))?;
-        provider_tabs.push(TrayProviderTab { id: snapshot.id, item: item.clone() });
+        provider_tabs.push(TrayProviderTab {
+            id: snapshot.id,
+            item: item.clone(),
+        });
     }
 
     if !provider_tabs.is_empty() {
@@ -80,7 +84,7 @@ pub(crate) fn build_tray_menu(
             .context("append provider separator")?;
     }
 
-    let preview_lines = build_preview_lines(snapshots, active_provider, settings, refreshing, now);
+    let preview_lines = build_preview_lines(snapshots, active_provider, settings, now);
     if preview_lines.is_empty() {
         let empty = MenuItem::new("No providers enabled", false, None);
         menu.append(&empty).context("append empty preview")?;
@@ -93,16 +97,10 @@ pub(crate) fn build_tray_menu(
     menu.append(&PredefinedMenuItem::separator())
         .context("append actions separator")?;
 
-    let refresh = MenuItem::with_id("tray-refresh", "Refresh", !refreshing, None);
-    menu.append(&refresh).context("append refresh")?;
+    let active_snapshot =
+        active_provider.and_then(|id| snapshots.iter().find(|snapshot| snapshot.id == id));
 
-    let active_snapshot = active_provider.and_then(|id| {
-        snapshots.iter().find(|snapshot| snapshot.id == id)
-    });
-
-    let switch_account = if active_snapshot
-        .is_some_and(|snapshot| snapshot.has_account_switch)
-    {
+    let switch_account = if active_snapshot.is_some_and(|snapshot| snapshot.has_account_switch) {
         let item = MenuItem::with_id("tray-switch-account", "Switch Account...", true, None);
         menu.append(&item).context("append switch account")?;
         Some(item.id().clone())
@@ -147,10 +145,22 @@ pub(crate) fn build_tray_menu(
     menu.append(&PredefinedMenuItem::separator())
         .context("append footer separator")?;
 
+    let refresh = MenuItem::with_id("tray-refresh", "Refresh", !refreshing, None);
+    menu.append(&refresh).context("append refresh")?;
+
     let settings_item = MenuItem::with_id("tray-settings", "Settings...", true, None);
     menu.append(&settings_item).context("append settings")?;
 
-    let about_item = MenuItem::with_id("tray-about", "About", true, None);
+    let about_item = MenuItem::with_id(
+        "tray-about",
+        format!(
+            "About {} (v{})",
+            super::APP_TITLE,
+            env!("CARGO_PKG_VERSION")
+        ),
+        true,
+        None,
+    );
     menu.append(&about_item).context("append about")?;
 
     let quit_item = MenuItem::with_id("tray-quit", "Quit", true, None);
@@ -173,17 +183,22 @@ pub(crate) fn build_tray_menu(
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-pub(crate) fn build_snapshots(providers: &[ProviderState]) -> Vec<TrayProviderSnapshot> {
+pub(crate) fn build_snapshots(
+    providers: &[ProviderState],
+    snapshot: &SharedUsageSnapshot,
+) -> Vec<TrayProviderSnapshot> {
     providers
         .iter()
         .filter(|provider| provider_is_enabled(provider))
         .map(|provider| {
-            let payload = provider.payload.clone();
+            let provider_key = provider.config.id.to_string();
+            let payload = snapshot.payloads.get(&provider_key).cloned();
             let usage = payload.as_ref().and_then(|payload| payload.usage.clone());
             let credits = payload.as_ref().and_then(|payload| payload.credits.clone());
             let error = payload.as_ref().and_then(|payload| payload.error.clone());
             let has_account_switch = provider_settings_spec(provider.config.id).is_visible();
-            let dashboard_url = provider_dashboard_url(provider.config.id).map(|url| url.to_string());
+            let dashboard_url =
+                provider_dashboard_url(provider.config.id).map(|url| url.to_string());
             let status_url = payload
                 .as_ref()
                 .and_then(|payload| payload.status.as_ref())
@@ -197,6 +212,8 @@ pub(crate) fn build_snapshots(providers: &[ProviderState]) -> Vec<TrayProviderSn
                 usage,
                 credits,
                 error,
+                refreshing: snapshot.refreshing
+                    || snapshot.refreshing_providers.contains(&provider_key),
                 has_account_switch,
                 dashboard_url,
                 status_url,
@@ -230,12 +247,11 @@ fn build_preview_lines(
     snapshots: &[TrayProviderSnapshot],
     active_provider: Option<ProviderId>,
     settings: &AppSettings,
-    refreshing: bool,
     now: OffsetDateTime,
 ) -> Vec<MenuItem> {
-    let Some(snapshot) = active_provider.and_then(|id| {
-        snapshots.iter().find(|snapshot| snapshot.id == id)
-    }) else {
+    let Some(snapshot) =
+        active_provider.and_then(|id| snapshots.iter().find(|snapshot| snapshot.id == id))
+    else {
         return Vec::new();
     };
 
@@ -252,51 +268,24 @@ fn build_preview_lines(
     let updated_line = format_updated_line(
         snapshot.usage.as_ref(),
         snapshot.error.as_ref(),
-        refreshing,
+        snapshot.refreshing,
         now,
     );
     lines.push(MenuItem::new(updated_line, false, None));
 
-    if let Some(error) = snapshot.error.as_ref() {
-        let error_text = format!("Refresh failed: {}", trim_menu_text(&error.message));
-        lines.push(MenuItem::new(error_text, false, None));
-        return lines;
-    }
-
-    let mut has_usage = false;
-    if let Some(usage) = snapshot.usage.as_ref() {
-        if let Some(window) = usage.primary.as_ref() {
-            lines.push(MenuItem::new(
-                format_rate_line("Session", window, settings, now),
-                false,
-                None,
-            ));
-            has_usage = true;
+    let metrics = snapshot
+        .usage
+        .as_ref()
+        .map(|usage| super::popover::usage_metrics(snapshot.id, usage, settings, now))
+        .unwrap_or_default();
+    for metric in &metrics {
+        let mut line = metric.title_line();
+        if let Some(status) = metric.status_text.as_ref() {
+            line = format!("{line}: {status}");
+        } else if let Some(reset) = metric.reset_text.as_ref() {
+            line = format!("{line} | {}", trim_menu_text(reset));
         }
-        if let Some(window) = usage.secondary.as_ref() {
-            lines.push(MenuItem::new(
-                format_rate_line("Weekly", window, settings, now),
-                false,
-                None,
-            ));
-            has_usage = true;
-        }
-        if let Some(window) = usage.tertiary.as_ref() {
-            let label = match snapshot.id {
-                ProviderId::Claude => "Sonnet",
-                _ => "Tertiary",
-            };
-            lines.push(MenuItem::new(
-                format_rate_line(label, window, settings, now),
-                false,
-                None,
-            ));
-            has_usage = true;
-        }
-    }
-
-    if !has_usage {
-        lines.push(MenuItem::new("No usage data", false, None));
+        lines.push(MenuItem::new(line, false, None));
     }
 
     if let Some(credits) = snapshot.credits.as_ref() {
