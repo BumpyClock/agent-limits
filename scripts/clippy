@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo_arguments=(clippy --workspace --all-targets --locked)
+while (($#)); do
+  if [[ $1 == -- ]]; then
+    shift
+    break
+  fi
+  cargo_arguments+=("$1")
+  shift
+done
+exec cargo "${cargo_arguments[@]}" -- "$@" -D warnings

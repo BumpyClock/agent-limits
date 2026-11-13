@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $(uname -s) != Linux ]]; then
+  echo 'Run this script inside the isolated Boat Linux sandbox.' >&2
+  exit 1
+fi
+artifact_directory=${1:-/tmp/agent-limits-linux-evidence}
+mkdir -p "$artifact_directory"
+cargo build --locked -p agent-stats 2>&1 | tee "$artifact_directory/build.log"
+cargo test --locked --workspace 2>&1 | tee "$artifact_directory/tests.log"
+./scripts/clippy 2>&1 | tee "$artifact_directory/clippy.log"
+printf '%s\n' 'Build checks passed. Real desktop click verification is still required.'

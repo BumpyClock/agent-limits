@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/gpui-component", "vendor/gpui-pre-linux-0.3.12"]
 members = [
     "crates/agent_stats_core",
     "crates/agent_stats_cli",
@@ -16,10 +17,11 @@ anyhow = "1.0"
 clap = { version = "4.5.32", features = ["derive"] }
 dirs = "6.0.0"
 env_logger = "0.11"
-gpui = { git = "https://github.com/BumpyClock/zed", package = "gpui", rev = "b0ca6e65c7ae3ed7fafd03ce26f2d095bc002e31" }
-gpui-macros = "0.2.2"
-gpui-component = { path = "vendor/gpui-component/crates/ui" }
-gpui-component-macros = { path = "vendor/gpui-component/crates/macros" }
+gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "7ab77b5a10162068dca484e57b940f7a2e005706" }
+gpui-macros = { package = "gpui-pre-macros", version = "=0.3.12" }
+gpui-component = { git = "https://github.com/longbridge/gpui-kit", rev = "7ab77b5a10162068dca484e57b940f7a2e005706" }
+gpui-component-macros = { git = "https://github.com/longbridge/gpui-kit", rev = "7ab77b5a10162068dca484e57b940f7a2e005706" }
 log = "0.4"
 lsp-types = { version = "0.97.0", features = ["proposed"] }
 notify = "8.2.0"
@@ -35,7 +37,7 @@ smallvec = { version = "1.15", features = ["const_new"] }
 smol = "2.0"
 sum-tree = { version = "0.2.0", package = "zed-sum-tree" }
 thiserror = "2.0"
-time = { version = "0.3.44", features = ["formatting", "parsing", "serde", "macros"] }
+time = { version = "0.3.44", features = ["formatting", "parsing", "serde", "macros", "local-offset"] }
 tracing = "0.1.41"
 regex = "1.11"
 toml = "0.8"
@@ -53,27 +55,16 @@ tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
 version = "0.62.2"
 features = ["Wdk", "Wdk_System", "Wdk_System_SystemServices", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"]
 
-[workspace.lints.clippy]
-almost_complete_range = "allow"
-arc_with_non_send_sync = "allow"
-borrowed_box = "allow"
-dbg_macro = "deny"
-declare_interior_mutable_const = "deny"
-disallowed_methods = "deny"
-large_enum_variant = "allow"
-let_underscore_future = "allow"
-manual_is_multiple_of = "allow"
-map_entry = "allow"
-module_inception = "allow"
-non_canonical_partial_ord_impl = "allow"
-redundant_clone = "deny"
-reversed_empty_ranges = "allow"
-single_range_in_vec_init = "allow"
-style = { level = "allow", priority = -1 }
-todo = "deny"
-too_many_arguments = "allow"
-type_complexity = "allow"
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+
+[lints]
+workspace = true
 
 [package]
 name = "agent-stats"
@@ -91,6 +82,7 @@ anyhow.workspace = true
 dirs.workspace = true
 env_logger.workspace = true
 gpui.workspace = true
+gpui-kit.workspace = true
 gpui-component.workspace = true
 log.workspace = true
 notify-rust.workspace = true
@@ -111,3 +103,12 @@ tray-icon = { version = "0.21.3", default-features = false }
 name = "Agent Stats"
 identifier = "com.agentstats.app"
 icon = ["assets/icon.png"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+smol.workspace = true
+x11rb = "0.13"
+raw-window-handle = "0.6"
+
+[patch.crates-io]
+gpui-pre-linux = { path = "vendor/gpui-pre-linux-0.3.12" }
