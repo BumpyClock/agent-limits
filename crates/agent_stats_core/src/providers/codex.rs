@@ -1,8 +1,8 @@
 use crate::config::ProviderSourceMode;
 use crate::models::CodexCreditLimitSnapshot;
 use crate::models::{
-    CreditsSnapshot, ProviderErrorPayload, ProviderIdentitySnapshot, ProviderPayload, RateWindow,
-    UsageSnapshot,
+    CreditsSnapshot, LimitResetCredit, LimitResetCreditsSnapshot, ProviderErrorPayload,
+    ProviderIdentitySnapshot, ProviderPayload, RateWindow, UsageSnapshot,
 };
 use crate::provider_metadata::ProviderId;
 
@@ -137,20 +137,15 @@ fn fetch_cli(context: &ProviderFetchContext) -> Result<ProviderPayload, Provider
 
     let usage = if primary.is_some() || secondary.is_some() {
         Some(UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary,
             secondary,
-            tertiary: None,
-            provider_cost: None,
-            updated_at: now,
             identity: Some(ProviderIdentitySnapshot {
                 provider_id: Some(ProviderId::Codex.to_string()),
                 account_email: None,
                 account_organization: None,
                 login_method: None,
             }),
+            ..UsageSnapshot::new(now)
         })
     } else {
         None
@@ -426,7 +421,17 @@ fn fetch_oauth(context: &ProviderFetchContext) -> Result<ProviderPayload, Provid
     let usage_response = fetch_usage_api(&credentials)?;
 
     let now = context.now;
-    let usage = map_oauth_usage(&usage_response, &credentials, now);
+    let mut usage = map_oauth_usage(&usage_response, &credentials, now);
+    if context.include_credits {
+        let url = format!(
+            "{}/wham/rate-limit-reset-credits",
+            normalize_chatgpt_base_url(&resolve_chatgpt_base_url())
+        );
+        match fetch_reset_credits(&credentials, &url, now) {
+            Ok(inventory) => usage.reset_credits = Some(inventory),
+            Err(error) => log::warn!("Codex reset credits unavailable: {error}"),
+        }
+    }
     let credits = map_oauth_credits(&usage_response, now);
 
     Ok(ProviderPayload {
@@ -924,6 +929,50 @@ fn fetch_usage_api(
     Ok(usage)
 }
 
+fn fetch_reset_credits(
+    credentials: &OAuthCredentials,
+    url: &str,
+    now: OffsetDateTime,
+) -> Result<LimitResetCreditsSnapshot, String> {
+    #[derive(Deserialize)]
+    struct Response {
+        credits: Vec<LimitResetCredit>,
+        available_count: u64,
+    }
+
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(std::time::Duration::from_secs(4))
+        .build();
+    let mut request = agent
+        .get(url)
+        .set(
+            "Authorization",
+            &format!("Bearer {}", credentials.access_token),
+        )
+        .set("User-Agent", "AgentStats")
+        .set("Accept", "application/json")
+        .set("OpenAI-Beta", "codex-1")
+        .set("originator", "Codex Desktop");
+    if let Some(account_id) = &credentials.account_id
+        && !account_id.is_empty()
+    {
+        request = request.set("ChatGPT-Account-ID", account_id);
+    }
+    let response = request.call().map_err(|error| match error {
+        ureq::Error::Status(status, _) => format!("HTTP {status}"),
+        ureq::Error::Transport(_) => "Network request failed".to_string(),
+    })?;
+    let response: Response = response
+        .into_json()
+        .map_err(|_| "Invalid reset-credit inventory".to_string())?;
+    Ok(LimitResetCreditsSnapshot {
+        credits: response.credits,
+        available_count: response.available_count,
+        updated_at: now,
+    })
+}
+
 fn map_oauth_usage(
     response: &CodexUsageResponse,
     credentials: &OAuthCredentials,
@@ -965,15 +1014,10 @@ fn map_oauth_usage(
     };
 
     UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary,
         secondary,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(identity),
+        ..UsageSnapshot::new(now)
     }
 }
 
@@ -1162,6 +1206,118 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn oauth_reset_credits_are_account_scoped_and_best_effort() {
+        use std::io::{Read, Write};
+        const SCENARIO: &str = "AGENT_STATS_RESET_CREDIT_TEST";
+        if let Ok(scenario) = std::env::var(SCENARIO) {
+            let config =
+                serde_json::from_value(serde_json::json!({"id":"codex"})).expect("provider config");
+            let context = ProviderFetchContext {
+                runtime: super::super::ProviderRuntime::Cli,
+                include_credits: scenario != "disabled",
+                provider_id: ProviderId::Codex,
+                provider_config: config,
+                source_override: Some(ProviderSourceMode::Oauth),
+                include_status: false,
+                now: OffsetDateTime::UNIX_EPOCH,
+                oauth_token_override: None,
+            };
+            let payload = CodexProvider
+                .fetch(&context)
+                .expect("ordinary usage survives enrichment");
+            let usage = payload.usage.expect("usage");
+            assert_eq!(usage.primary.expect("session").used_percent, 12.0);
+            assert_eq!(usage.reset_credits.is_some(), scenario == "success");
+            if let Some(inventory) = usage.reset_credits {
+                assert_eq!(inventory.available_credits(context.now).len(), 1);
+                assert_eq!(inventory.available_count, 1);
+            }
+            return;
+        }
+        for scenario in ["success", "unavailable", "malformed", "disabled"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+            listener
+                .set_nonblocking(true)
+                .expect("nonblocking listener");
+            let address = listener.local_addr().expect("fixture address");
+            let home = tempfile::tempdir().expect("isolated Codex home");
+            fs::write(
+                home.path().join("config.toml"),
+                format!("chatgpt_base_url = \"http://{address}/backend-api\"\n"),
+            )
+            .expect("fixture config");
+            fs::write(
+                home.path().join("auth.json"),
+                r#"{"tokens":{"access_token":"fixture-token","account_id":"fixture-account"}}"#,
+            )
+            .expect("fixture credentials");
+            let server = std::thread::spawn(move || {
+                let requests = if scenario == "disabled" { 1 } else { 2 };
+                for index in 0..requests {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                assert!(
+                                    std::time::Instant::now() < deadline,
+                                    "missing request {index}"
+                                );
+                                std::thread::sleep(std::time::Duration::from_millis(10));
+                            }
+                            Err(error) => panic!("fixture accept failed: {error}"),
+                        }
+                    };
+                    stream
+                        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                        .expect("read timeout");
+                    let mut request = Vec::new();
+                    let mut byte = [0];
+                    while !request.ends_with(b"\r\n\r\n") {
+                        stream.read_exact(&mut byte).expect("request headers");
+                        request.push(byte[0]);
+                    }
+                    let request = String::from_utf8(request)
+                        .expect("HTTP headers")
+                        .to_ascii_lowercase();
+                    assert!(request.contains("authorization: bearer fixture-token"));
+                    assert!(request.contains("chatgpt-account-id: fixture-account"));
+                    let (status, body) = if index == 0 {
+                        assert!(request.starts_with("get /backend-api/wham/usage "));
+                        (
+                            200,
+                            r#"{"rate_limit":{"primary_window":{"used_percent":12,"reset_at":2000000,"limit_window_seconds":18000}}}"#,
+                        )
+                    } else {
+                        assert!(
+                            request.starts_with("get /backend-api/wham/rate-limit-reset-credits ")
+                        );
+                        assert!(request.contains("openai-beta: codex-1"));
+                        assert!(request.contains("originator: codex desktop"));
+                        match scenario {
+                            "success" => (
+                                200,
+                                r#"{"available_count":1,"credits":[{"status":"available","expires_at":"2099-01-01T00:00:00.123Z"}]}"#,
+                            ),
+                            "unavailable" => (503, "{}"),
+                            "malformed" => (200, r#"{"available_count":-1,"credits":[]}"#),
+                            _ => unreachable!(),
+                        }
+                    };
+                    write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture response");
+                }
+            });
+            let status = Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "providers::codex::tests::oauth_reset_credits_are_account_scoped_and_best_effort", "--nocapture"])
+                .env("CODEX_HOME", home.path())
+                .env(SCENARIO, scenario)
+                .status().expect("isolated fetch test");
+            server.join().expect("HTTP fixture");
+            assert!(status.success(), "scenario {scenario}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn status_fixture_receives_read_only_flags_and_status_input() {

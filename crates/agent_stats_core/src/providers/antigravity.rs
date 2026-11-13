@@ -1376,15 +1376,10 @@ impl StatusSnapshot {
         };
 
         Ok(UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary,
             secondary,
-            tertiary: None,
-            provider_cost: None,
-            updated_at: OffsetDateTime::now_utc(),
             identity: Some(identity),
+            ..UsageSnapshot::new(OffsetDateTime::now_utc())
         })
     }
 }
@@ -2170,15 +2165,10 @@ fn parse_quota_summary(text: &str) -> Result<UsageSnapshot, ProviderErrorPayload
             .map(|window| window.window.clone())
     };
     Ok(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
         primary: representative(true),
         secondary: representative(false),
-        tertiary: None,
         extra_rate_windows: Some(windows),
-        provider_cost: None,
-        updated_at: OffsetDateTime::now_utc(),
-        identity: None,
+        ..UsageSnapshot::new(OffsetDateTime::now_utc())
     })
 }
 
@@ -2293,13 +2283,6 @@ fn offline_payload(
         source: "offline".into(),
         status: None,
         usage: Some(UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            primary: None,
-            secondary: None,
-            tertiary: None,
-            provider_cost: None,
-            updated_at: now,
             identity: Some(ProviderIdentitySnapshot {
                 provider_id: Some(ProviderId::Antigravity.to_string()),
                 account_email: None,
@@ -2321,6 +2304,7 @@ fn offline_payload(
                     reset_description: None,
                 },
             }]),
+            ..UsageSnapshot::new(now)
         }),
         credits: None,
         antigravity_plan_info: None,
@@ -2468,17 +2452,7 @@ fn remote_quota_with(
         .iter()
         .all(|quota| quota.remaining_fraction.is_none())
     {
-        return Ok(UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            primary: None,
-            secondary: None,
-            tertiary: None,
-            extra_rate_windows: None,
-            provider_cost: None,
-            updated_at: OffsetDateTime::now_utc(),
-            identity: None,
-        });
+        return Ok(UsageSnapshot::new(OffsetDateTime::now_utc()));
     }
     snapshot.to_usage_snapshot()
 }

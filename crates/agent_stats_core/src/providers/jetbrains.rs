@@ -308,15 +308,9 @@ fn parse_quota_file(path: &str, ide_name: String) -> Result<UsageSnapshot, Provi
     };
 
     Ok(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary: Some(primary),
-        secondary: None,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: OffsetDateTime::now_utc(),
         identity: Some(identity),
+        ..UsageSnapshot::new(OffsetDateTime::now_utc())
     })
 }
 
@@ -383,9 +377,6 @@ fn read_log_entry(ide: &JetBrainsIDEInfo) -> Option<LogEntry> {
 fn log_snapshot(ide: &JetBrainsIDEInfo) -> Option<UsageSnapshot> {
     let entry = read_log_entry(ide)?;
     Some(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary: Some(RateWindow {
             next_regen_percent: None,
             used_percent: entry.quota.used_percent,
@@ -393,16 +384,13 @@ fn log_snapshot(ide: &JetBrainsIDEInfo) -> Option<UsageSnapshot> {
             resets_at: entry.refill,
             reset_description: format_reset_description(entry.refill),
         }),
-        secondary: None,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: entry.timestamp,
         identity: Some(ProviderIdentitySnapshot {
             provider_id: Some(ProviderId::JetBrains.to_string()),
             account_email: None,
             account_organization: (!ide.display_name.is_empty()).then(|| ide.display_name.clone()),
             login_method: entry.quota.quota_type,
         }),
+        ..UsageSnapshot::new(entry.timestamp)
     })
 }
 
@@ -1463,8 +1451,6 @@ mod snapshot_precedence_tests {
     #[test]
     fn newer_log_overrides_xml_but_older_log_does_not() {
         let snapshot = |used_percent, seconds| UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
             primary: Some(RateWindow {
                 next_regen_percent: None,
                 used_percent,
@@ -1472,12 +1458,7 @@ mod snapshot_precedence_tests {
                 resets_at: None,
                 reset_description: None,
             }),
-            secondary: None,
-            tertiary: None,
-            extra_rate_windows: None,
-            provider_cost: None,
-            updated_at: OffsetDateTime::UNIX_EPOCH + Duration::seconds(seconds),
-            identity: None,
+            ..UsageSnapshot::new(OffsetDateTime::UNIX_EPOCH + Duration::seconds(seconds))
         };
         let xml = snapshot(10.0, 0);
         let logged = snapshot(70.0, 200);
@@ -1557,6 +1538,7 @@ mod provider_data_state_tests {
             .insert("jetbrainsIDEBasePath".into(), serde_json::json!(base));
         let payload = JetBrainsProvider
             .fetch(&ProviderFetchContext {
+                include_credits: true,
                 runtime: super::super::ProviderRuntime::Cli,
                 provider_id: ProviderId::JetBrains,
                 provider_config: config,

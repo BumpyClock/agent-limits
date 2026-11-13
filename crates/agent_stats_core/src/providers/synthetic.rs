@@ -99,9 +99,6 @@ impl SyntheticUsageSnapshot {
         };
 
         UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary,
             secondary,
             tertiary: self
@@ -120,8 +117,8 @@ impl SyntheticUsageSnapshot {
                     updated_at: self.updated_at,
                 })
             }),
-            updated_at: self.updated_at,
             identity: Some(identity),
+            ..UsageSnapshot::new(self.updated_at)
         }
     }
 }

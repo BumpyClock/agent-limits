@@ -229,15 +229,9 @@ fn build_snapshot(
     };
 
     UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary,
-        secondary: None,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(identity),
+        ..UsageSnapshot::new(now)
     }
 }
 
@@ -370,6 +364,7 @@ mod cli_tests {
         provider_config.cookie_source = source;
         provider_config.cookie_header = header.map(str::to_owned);
         ProviderFetchContext {
+            include_credits: true,
             runtime: super::super::ProviderRuntime::App,
             provider_id: ProviderId::Augment,
             provider_config,

@@ -287,15 +287,10 @@ impl OpenCodeUsageSnapshot {
         };
 
         UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary: Some(primary),
             secondary: Some(secondary),
-            tertiary: None,
-            provider_cost: None,
-            updated_at: now,
             identity: Some(identity),
+            ..UsageSnapshot::new(now)
         }
     }
 }
@@ -1107,20 +1102,16 @@ fn console_quota(
     let primary = meter("fiveHour", Some(300))?
         .ok_or_else(|| provider_error("Missing Console five-hour usage."))?;
     Ok(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
         primary: Some(primary),
         secondary: meter("week", Some(10080))?,
         tertiary: meter("month", None)?,
-        extra_rate_windows: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(ProviderIdentitySnapshot {
             provider_id: Some("opencode".into()),
             account_email: None,
             account_organization: None,
             login_method: Some("OpenCode".into()),
         }),
+        ..UsageSnapshot::new(now)
     })
 }
 

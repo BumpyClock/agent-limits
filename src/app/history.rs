@@ -843,9 +843,6 @@ mod tests {
             source: "test".to_string(),
             status: None,
             usage: Some(UsageSnapshot {
-                details: Vec::new(),
-                data_confidence: Default::default(),
-                extra_rate_windows: None,
                 primary: Some(RateWindow {
                     next_regen_percent: None,
                     used_percent: 10.0,
@@ -853,11 +850,7 @@ mod tests {
                     resets_at: Some(now),
                     reset_description: None,
                 }),
-                secondary: None,
-                tertiary: None,
-                provider_cost: None,
-                updated_at: now,
-                identity: None,
+                ..UsageSnapshot::new(now)
             }),
             credits: None,
             antigravity_plan_info: None,
@@ -878,9 +871,6 @@ mod tests {
             source: "test".to_string(),
             status: None,
             usage: Some(UsageSnapshot {
-                details: Vec::new(),
-                data_confidence: Default::default(),
-                extra_rate_windows: None,
                 primary: Some(RateWindow {
                     next_regen_percent: None,
                     used_percent,
@@ -888,11 +878,7 @@ mod tests {
                     resets_at: Some(now + time::Duration::hours(1)),
                     reset_description: None,
                 }),
-                secondary: None,
-                tertiary: None,
-                provider_cost: None,
-                updated_at: now,
-                identity: None,
+                ..UsageSnapshot::new(now)
             }),
             credits: None,
             antigravity_plan_info: None,

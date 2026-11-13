@@ -454,9 +454,6 @@ impl ZaiUsageSnapshot {
         };
 
         UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary,
             secondary,
             tertiary: self
@@ -464,9 +461,8 @@ impl ZaiUsageSnapshot {
                 .as_ref()
                 .and(self.time_limit.as_ref())
                 .map(|entry| entry.to_rate_window()),
-            provider_cost: None,
-            updated_at: self.updated_at,
             identity: Some(identity),
+            ..UsageSnapshot::new(self.updated_at)
         }
     }
 }

@@ -227,8 +227,6 @@ fn map_oauth_usage(
     };
 
     Ok(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
         extra_rate_windows: parse_extra_windows(&serde_json::Value::Object(
             usage.additional.clone(),
         )),
@@ -236,8 +234,8 @@ fn map_oauth_usage(
         secondary,
         tertiary,
         provider_cost,
-        updated_at: OffsetDateTime::now_utc(),
         identity: Some(identity),
+        ..UsageSnapshot::new(OffsetDateTime::now_utc())
     })
 }
 
@@ -579,15 +577,13 @@ fn build_web_snapshot(
     };
 
     UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
         extra_rate_windows: usage.extra_rate_windows,
         primary: Some(usage.primary),
         secondary: usage.secondary,
         tertiary: usage.tertiary,
         provider_cost: extra_cost.or(usage.provider_cost),
-        updated_at: OffsetDateTime::now_utc(),
         identity: Some(identity),
+        ..UsageSnapshot::new(OffsetDateTime::now_utc())
     }
 }
 
@@ -2123,15 +2119,11 @@ fn parse_cli_usage_with_status(
     let tertiary = opus_percent.map(|percent| make_cli_rate_window(percent, opus_reset.as_deref()));
 
     Ok(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary,
         secondary,
         tertiary,
-        provider_cost: None,
-        updated_at: OffsetDateTime::now_utc(),
         identity: Some(identity),
+        ..UsageSnapshot::new(OffsetDateTime::now_utc())
     })
 }
 
@@ -3831,6 +3823,7 @@ done
         provider_config.cookie_source = cookie_source;
         provider_config.cookie_header = header.map(str::to_owned);
         ProviderFetchContext {
+            include_credits: true,
             runtime: super::super::ProviderRuntime::App,
             provider_id: ProviderId::Claude,
             provider_config,

@@ -5,7 +5,7 @@ use agent_stats_core::provider_metadata::ProviderId;
 use clap::{Parser, Subcommand};
 
 const UNSUPPORTED: &str = "Reference parity gaps (not silently emulated):
-Commands: cards, cost, sessions (including focus), dashboard, serve, codex-accounts
+Commands: cards, sessions (including focus), dashboard, serve, codex-accounts
 (list/promote), plugins (list/fetch), cache, hooks, diagnose, cookie, guard.
 Config: preferences export/import, login, set-source, set-api-key, set-cookie,
 clear-credential. Config output flags are not yet implemented.
@@ -24,6 +24,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Scan local Codex or Claude sessions for 31 days of tokens and estimated API cost.
+    Cost {
+        #[arg(long, default_value = "codex", value_parser = ["codex", "claude"])]
+        provider: String,
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+        format: String,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        pretty: bool,
+    },
     Usage {
         #[arg(
             long,
@@ -83,6 +94,17 @@ fn main() {
     });
 
     match command {
+        Commands::Cost {
+            provider,
+            format,
+            json,
+            pretty,
+        } => {
+            if let Err(error) = run_cost(&provider, if json { "json" } else { &format }, pretty) {
+                eprintln!("Error: {error}");
+                std::process::exit(1);
+            }
+        }
         Commands::Usage {
             status,
             provider,
@@ -114,6 +136,65 @@ fn main() {
     }
 }
 
+fn run_cost(provider: &str, format: &str, pretty: bool) -> anyhow::Result<()> {
+    let provider = provider.parse::<ProviderId>().map_err(anyhow::Error::msg)?;
+    let history = agent_stats_core::cost_history::scan(provider, time::OffsetDateTime::now_utc())?;
+    if format == "json" {
+        println!(
+            "{}",
+            if pretty {
+                serde_json::to_string_pretty(&history)?
+            } else {
+                serde_json::to_string(&history)?
+            }
+        );
+        return Ok(());
+    }
+    println!("{} local history · Last 31 days", history.provider);
+    println!(
+        "API-equivalent token cost estimate, not subscription spend. Rates {}.",
+        history.pricing_date
+    );
+    if history.is_partial() {
+        println!(
+            "Partial history: {} unreadable files, {} malformed records. Totals are lower bounds.",
+            history.unreadable_files, history.malformed_records
+        );
+    }
+    println!(
+        "Today: {} tokens | {}",
+        history.today.tokens.total(),
+        history.today.cost_label()
+    );
+    println!(
+        "Last 31 days: {} tokens | {}",
+        history.total.tokens.total(),
+        history.total.cost_label()
+    );
+    if let Some(session) = &history.latest_session {
+        println!(
+            "Latest session in range: {} tokens | {}",
+            session.totals.tokens.total(),
+            session.totals.cost_label()
+        );
+    }
+    if history.total.unpriced_requests > 0 {
+        println!(
+            "{} requests have unknown pricing; their tokens remain included.",
+            history.total.unpriced_requests
+        );
+    }
+    for day in &history.days {
+        println!(
+            "{} | {} tokens | {}",
+            day.date,
+            day.totals.tokens.total(),
+            day.totals.cost_label()
+        );
+    }
+    Ok(())
+}
+
 fn run_usage(
     status: bool,
     provider: Option<String>,
@@ -128,6 +209,7 @@ fn run_usage(
     );
     let request = FetchRequest {
         runtime: agent_stats_core::providers::ProviderRuntime::Cli,
+        include_credits: !no_credits,
         include_status: status,
         provider,
         source,
@@ -137,6 +219,9 @@ fn run_usage(
     if no_credits {
         for payload in &mut result.payloads {
             payload.credits = None;
+            if let Some(usage) = &mut payload.usage {
+                usage.reset_credits = None;
+            }
         }
     }
     let output = render_usage(&result.payloads, &format, pretty)?;
@@ -250,6 +335,22 @@ fn render_usage(
             }
             for named in usage.extra_rate_windows.iter().flatten() {
                 append_window(&mut lines, &named.title, &named.window, named.usage_known);
+            }
+            if let Some(snapshot) = &usage.reset_credits {
+                let available = snapshot.available_credits(time::OffsetDateTime::now_utc());
+                lines.push(format!(
+                    "Limit Reset Credits: {} available",
+                    available.len()
+                ));
+                for credit in available {
+                    let expiry = credit
+                        .expires_at
+                        .map(|expiry| expiry.format(&time::format_description::well_known::Rfc3339))
+                        .transpose()?
+                        .map(|expiry| format!("Expires {expiry}"))
+                        .unwrap_or_else(|| "No expiry".to_string());
+                    lines.push(format!("  {expiry}"));
+                }
             }
             for section in &usage.details {
                 if let Some(title) = &section.title {
@@ -586,7 +687,8 @@ mod tests {
             })
         ));
         assert!(Cli::try_parse_from(["agent-stats-cli", "usage", "--format", "yaml"]).is_err());
-        assert!(Cli::try_parse_from(["agent-stats-cli", "cost"]).is_err());
+        assert!(Cli::try_parse_from(["agent-stats-cli", "cost"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-stats-cli", "cost", "--provider", "gemini"]).is_err());
         assert!(
             Cli::try_parse_from(["agent-stats-cli", "usage", "--backend", "codexbar"]).is_err()
         );

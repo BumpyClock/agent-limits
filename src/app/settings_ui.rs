@@ -1300,6 +1300,32 @@ fn provider_usage_rows(
                 rows.push(render_metric_row(provider_id, title, window, app, now, cx));
             }
         }
+        if let Some(presentation) = usage.reset_credits.as_ref().and_then(|snapshot| {
+            super::tray_format::reset_credits_presentation(
+                snapshot,
+                app.settings.show_absolute_reset,
+                now,
+            )
+        }) {
+            rows.push(info_row(
+                "Limit Reset Credits",
+                format!("{} available", presentation.count),
+                cx,
+            ));
+            rows.push(
+                div()
+                    .text_size(px(FOOTNOTE_TEXT))
+                    .text_color(cx.theme().muted_foreground)
+                    .children(
+                        presentation
+                            .expiries
+                            .iter()
+                            .enumerate()
+                            .map(|(index, line)| div().child(format!("{}. {line}", index + 1))),
+                    )
+                    .into_any_element(),
+            );
+        }
     }
     if let Some(credits) = payload.and_then(|payload| payload.credits.as_ref()) {
         rows.push(info_row(

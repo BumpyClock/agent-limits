@@ -544,15 +544,10 @@ fn build_usage_snapshot(response: &CopilotUsageResponse, now: OffsetDateTime) ->
     };
 
     UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary,
         secondary,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(identity),
+        ..UsageSnapshot::new(now)
     }
 }
 
@@ -758,6 +753,7 @@ mod tests {
     #[test]
     fn cookie_off_disables_optional_budgets() {
         let mut context = ProviderFetchContext {
+            include_credits: true,
             runtime: super::super::ProviderRuntime::App, provider_id: ProviderId::Copilot,
             provider_config: serde_json::from_value(serde_json::json!({"id":"copilot", "cookieHeader":"session=fixture", "cookieSource":"off"})).expect("config fixture"),
             source_override: None, include_status: false, now: OffsetDateTime::UNIX_EPOCH,

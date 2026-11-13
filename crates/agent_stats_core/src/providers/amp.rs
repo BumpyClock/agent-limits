@@ -160,15 +160,9 @@ fn parse_usage(html: &str, now: OffsetDateTime) -> Result<UsageSnapshot, Provide
     };
 
     Ok(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary: Some(primary),
-        secondary: None,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(identity),
+        ..UsageSnapshot::new(now)
     })
 }
 

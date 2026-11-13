@@ -451,15 +451,11 @@ fn build_snapshot(
     };
 
     UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary,
         secondary,
-        tertiary: None,
         provider_cost,
-        updated_at: now,
         identity: Some(identity),
+        ..UsageSnapshot::new(now)
     }
 }
 

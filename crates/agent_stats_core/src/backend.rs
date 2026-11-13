@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 #[derive(Debug, Clone)]
 pub struct FetchRequest {
     pub runtime: crate::providers::ProviderRuntime,
+    pub include_credits: bool,
     pub include_status: bool,
     pub provider: Option<String>,
     pub source: Option<String>,
@@ -24,6 +25,7 @@ impl Default for FetchRequest {
     fn default() -> Self {
         Self {
             runtime: crate::providers::ProviderRuntime::App,
+            include_credits: true,
             include_status: false,
             provider: None,
             source: None,
@@ -229,6 +231,7 @@ fn native_provider_context(
 
     Ok(ProviderFetchContext {
         runtime: request.runtime,
+        include_credits: request.include_credits,
         provider_id: provider_config.id,
         provider_config: effective_config,
         source_override,

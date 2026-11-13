@@ -206,15 +206,10 @@ fn build_usage_snapshot(usage: KimiUsage, now: OffsetDateTime) -> UsageSnapshot 
     };
 
     UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary: weekly_window,
         secondary: rate_window,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(identity),
+        ..UsageSnapshot::new(now)
     }
 }
 

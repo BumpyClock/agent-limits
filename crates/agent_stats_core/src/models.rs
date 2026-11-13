@@ -53,6 +53,12 @@ pub struct ProviderCostSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSnapshot {
+    #[serde(
+        default,
+        rename = "codexResetCredits",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reset_credits: Option<LimitResetCreditsSnapshot>,
     #[serde(default, deserialize_with = "decode_details")]
     pub details: Vec<ProviderDetailSection>,
     #[serde(default, deserialize_with = "decode_confidence")]
@@ -68,11 +74,72 @@ pub struct UsageSnapshot {
     pub identity: Option<ProviderIdentitySnapshot>,
 }
 
+impl UsageSnapshot {
+    pub fn new(updated_at: OffsetDateTime) -> Self {
+        Self {
+            reset_credits: None,
+            details: Vec::new(),
+            data_confidence: UsageDataConfidence::default(),
+            extra_rate_windows: None,
+            primary: None,
+            secondary: None,
+            tertiary: None,
+            provider_cost: None,
+            updated_at,
+            identity: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountInfo {
     pub email: Option<String>,
     pub plan: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitResetCreditsSnapshot {
+    pub credits: Vec<LimitResetCredit>,
+    /// Server-reported count when captured. Use `available_credits(now)` for current availability.
+    pub available_count: u64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+impl LimitResetCreditsSnapshot {
+    pub fn available_credits(&self, now: OffsetDateTime) -> Vec<&LimitResetCredit> {
+        let mut credits: Vec<_> = self
+            .credits
+            .iter()
+            .filter(|credit| {
+                credit.status == LimitResetCreditStatus::Available
+                    && credit.expires_at.is_none_or(|expiry| expiry > now)
+            })
+            .collect();
+        credits.sort_by_key(|credit| (credit.expires_at.is_none(), credit.expires_at));
+        credits
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitResetCredit {
+    pub status: LimitResetCreditStatus,
+    #[serde(default, alias = "expires_at", with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitResetCreditStatus {
+    Available,
+    Redeeming,
+    Redeemed,
+    Expired,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -216,6 +283,41 @@ pub struct CodexCreditLimitSnapshot {
 #[cfg(test)]
 mod parity_tests {
     use super::*;
+
+    #[test]
+    fn reset_credit_inventory_filters_status_and_expiry_and_round_trips() -> serde_json::Result<()>
+    {
+        let snapshot: LimitResetCreditsSnapshot = serde_json::from_value(serde_json::json!({
+            "availableCount": 99,
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "credits": [
+                {"status":"available", "expiresAt":null},
+                {"status":"available", "expiresAt":"2026-01-03T00:00:00Z"},
+                {"status":"available", "expiresAt":"2026-01-02T00:00:00.123Z"},
+                {"status":"available", "expiresAt":"2026-01-01T00:00:00Z"},
+                {"status":"redeeming"}, {"status":"redeemed"},
+                {"status":"expired"}, {"status":"future-status"}
+            ]
+        }))?;
+        let available = snapshot.available_credits(snapshot.updated_at);
+        assert_eq!(available.len(), 3);
+        assert!(available[0].expires_at < available[1].expires_at);
+        assert_eq!(available[2].expires_at, None);
+        assert_eq!(
+            snapshot
+                .available_credits(snapshot.updated_at + time::Duration::days(3))
+                .len(),
+            1
+        );
+        assert_eq!(
+            serde_json::from_value::<LimitResetCreditsSnapshot>(serde_json::to_value(&snapshot)?)?,
+            snapshot
+        );
+        let legacy: UsageSnapshot =
+            serde_json::from_value(serde_json::json!({"updatedAt":"2026-01-01T00:00:00Z"}))?;
+        assert_eq!(legacy.reset_credits, None);
+        Ok(())
+    }
 
     #[test]
     fn legacy_and_regenerating_windows_round_trip() -> serde_json::Result<()> {

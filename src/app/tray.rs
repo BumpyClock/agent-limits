@@ -417,7 +417,7 @@ fn tray_click_to_bounds(
             let score = tray_scale_score(click_point, display_bounds, target_height, rect, *scale);
             if best
                 .as_ref()
-                .map_or(true, |(best_score, _, _, _)| score < *best_score)
+                .is_none_or(|(best_score, _, _, _)| score < *best_score)
             {
                 best = Some((score, *scale, display_bounds, click_point));
             }

@@ -339,5 +339,4 @@ mod tests {
         assert_eq!(accounts::SYNTHETIC, "synthetic");
         assert_eq!(accounts::CLAUDE, "claude");
     }
-
 }

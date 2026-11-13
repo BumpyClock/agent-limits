@@ -37,6 +37,7 @@ pub enum ProviderRuntime {
 
 pub struct ProviderFetchContext {
     pub runtime: ProviderRuntime,
+    pub include_credits: bool,
     pub provider_id: ProviderId,
     pub provider_config: ProviderConfig,
     pub source_override: Option<ProviderSourceMode>,

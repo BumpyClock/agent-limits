@@ -160,15 +160,10 @@ impl MiniMaxSnapshot {
         };
 
         UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary,
             secondary: self.weekly.clone(),
-            tertiary: None,
-            provider_cost: None,
-            updated_at: self.updated_at,
             identity: Some(identity),
+            ..UsageSnapshot::new(self.updated_at)
         }
     }
 
@@ -1115,6 +1110,7 @@ mod auth_state_tests {
         provider_config.cookie_source = cookie_source;
         provider_config.cookie_header = header.map(str::to_owned);
         ProviderFetchContext {
+            include_credits: true,
             runtime: super::super::ProviderRuntime::App,
             provider_id: ProviderId::MiniMax,
             provider_config,

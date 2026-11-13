@@ -116,15 +116,9 @@ impl KimiK2Summary {
         };
 
         UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary: Some(primary),
-            secondary: None,
-            tertiary: None,
-            provider_cost: None,
-            updated_at: self.updated_at,
             identity: Some(identity),
+            ..UsageSnapshot::new(self.updated_at)
         }
     }
 }

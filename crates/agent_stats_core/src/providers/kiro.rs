@@ -233,20 +233,13 @@ fn fetch_snapshot(
 
 fn api_snapshot(response: &serde_json::Value, now: OffsetDateTime) -> Option<UsageSnapshot> {
     let mut snapshot = UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        primary: None,
-        secondary: None,
-        tertiary: None,
-        extra_rate_windows: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(ProviderIdentitySnapshot {
             provider_id: Some(ProviderId::Kiro.to_string()),
             account_email: None,
             account_organization: None,
             login_method: Some("Kiro".into()),
         }),
+        ..UsageSnapshot::new(now)
     };
     apply_usage_limits(&mut snapshot, response).ok()?;
     snapshot.primary.as_ref()?;
@@ -675,15 +668,10 @@ fn parse_usage_output(
     };
 
     Ok(UsageSnapshot {
-        details: Vec::new(),
-        data_confidence: Default::default(),
-        extra_rate_windows: None,
         primary: (matched_percent || (matched_credits && credits_total > 0.0)).then_some(primary),
         secondary,
-        tertiary: None,
-        provider_cost: None,
-        updated_at: now,
         identity: Some(identity),
+        ..UsageSnapshot::new(now)
     })
 }
 
@@ -978,17 +966,7 @@ mod api_tests {
     }
     #[test]
     fn api_separates_plan_and_overage_and_rejects_impossible_usage() {
-        let mut snapshot = UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
-            primary: None,
-            secondary: None,
-            tertiary: None,
-            provider_cost: None,
-            updated_at: OffsetDateTime::UNIX_EPOCH,
-            identity: None,
-        };
+        let mut snapshot = UsageSnapshot::new(OffsetDateTime::UNIX_EPOCH);
         let mut fixture = serde_json::json!({"nextDateReset": 1800000000, "overageConfiguration": {"overageStatus":"ENABLED"}, "usageBreakdownList":[{"resourceType":"CREDIT", "usageLimitWithPrecision":100, "currentUsageWithPrecision":120, "currentOveragesWithPrecision":20, "overageCapWithPrecision":50}]});
         apply_usage_limits(&mut snapshot, &fixture).expect("fixture");
         assert_eq!(snapshot.primary.as_ref().expect("plan").used_percent, 100.0);

@@ -239,10 +239,10 @@ pub(crate) fn reset_line(
         if show_absolute {
             return Some(format!(
                 "Resets {}",
-                reset_absolute_description(resets_at, now)
+                timestamp_description(resets_at, true, now)
             ));
         }
-        let duration = reset_countdown_duration(resets_at, now);
+        let duration = timestamp_description(resets_at, false, now);
         if duration == "now" {
             return Some("Resets now".to_string());
         }
@@ -267,6 +267,63 @@ pub(crate) fn reset_line(
         }
     }
     Some(format!("Resets {trimmed}"))
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ResetCreditsPresentation {
+    pub count: usize,
+    pub summary: String,
+    pub expiries: Vec<String>,
+}
+
+fn timestamp_description(at: OffsetDateTime, show_absolute: bool, now: OffsetDateTime) -> String {
+    if show_absolute {
+        reset_absolute_description(at, now)
+    } else {
+        reset_countdown_duration(at, now)
+    }
+}
+
+pub(crate) fn reset_credits_presentation(
+    snapshot: &agent_stats_core::models::LimitResetCreditsSnapshot,
+    show_absolute: bool,
+    now: OffsetDateTime,
+) -> Option<ResetCreditsPresentation> {
+    let credits = snapshot.available_credits(now);
+    if credits.is_empty() {
+        return None;
+    }
+    let compact: Vec<_> = credits
+        .iter()
+        .map(|credit| {
+            credit
+                .expires_at
+                .map(|expiry| timestamp_description(expiry, show_absolute, now))
+                .unwrap_or_else(|| "No expiry".to_owned())
+        })
+        .collect();
+    let expiries = credits
+        .iter()
+        .zip(&compact)
+        .map(|(credit, description)| {
+            if credit.expires_at.is_none() {
+                description.clone()
+            } else if show_absolute || description == "now" {
+                format!("Expires {description}")
+            } else {
+                format!("Expires in {description}")
+            }
+        })
+        .collect();
+    let mut summary: Vec<_> = compact.into_iter().take(4).collect();
+    if credits.len() > 4 {
+        summary.push(format!("+{}", credits.len() - 4));
+    }
+    Some(ResetCreditsPresentation {
+        count: credits.len(),
+        summary: summary.join(" · "),
+        expiries,
+    })
 }
 
 pub(crate) fn percent_text(percent: f64, suffix: &str) -> String {
@@ -467,6 +524,56 @@ mod tests {
 
     fn fixed_now() -> OffsetDateTime {
         OffsetDateTime::from_unix_timestamp(1_000_000).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+    }
+
+    #[test]
+    fn reset_credit_summary_lists_expiries_and_hides_empty_inventory() {
+        use agent_stats_core::models::{
+            LimitResetCredit, LimitResetCreditStatus, LimitResetCreditsSnapshot,
+        };
+        let mut snapshot = LimitResetCreditsSnapshot {
+            credits: (1..=6)
+                .map(|days| LimitResetCredit {
+                    status: LimitResetCreditStatus::Available,
+                    expires_at: Some(fixed_now() + Duration::days(days)),
+                })
+                .collect(),
+            available_count: 6,
+            updated_at: fixed_now(),
+        };
+        let presentation =
+            super::reset_credits_presentation(&snapshot, false, fixed_now()).expect("credits");
+        assert_eq!(presentation.count, 6);
+        assert_eq!(presentation.summary, "1d · 2d · 3d · 4d · +2");
+        assert_eq!(presentation.expiries.len(), 6);
+        assert_eq!(
+            presentation.expiries.last().map(String::as_str),
+            Some("Expires in 6d")
+        );
+        let absolute = super::reset_credits_presentation(&snapshot, true, fixed_now())
+            .expect("absolute expiries");
+        assert!(
+            absolute
+                .expiries
+                .iter()
+                .all(|expiry| !expiry.contains("Expires in"))
+        );
+        assert_eq!(
+            super::reset_credits_presentation(&snapshot, false, fixed_now() + Duration::days(7)),
+            None
+        );
+        snapshot.credits.clear();
+        assert_eq!(
+            super::reset_credits_presentation(&snapshot, false, fixed_now()),
+            None
+        );
+        snapshot.credits.push(LimitResetCredit {
+            status: LimitResetCreditStatus::Available,
+            expires_at: None,
+        });
+        let presentation =
+            super::reset_credits_presentation(&snapshot, false, fixed_now()).expect("no expiry");
+        assert_eq!(presentation.summary, "No expiry");
     }
 
     #[test]

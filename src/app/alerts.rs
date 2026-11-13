@@ -257,15 +257,8 @@ mod tests {
         let updated_at = OffsetDateTime::from_unix_timestamp(1_700_000_000)
             .unwrap_or(OffsetDateTime::UNIX_EPOCH);
         let usage = UsageSnapshot {
-            details: Vec::new(),
-            data_confidence: Default::default(),
-            extra_rate_windows: None,
             primary: Some(window),
-            secondary: None,
-            tertiary: None,
-            provider_cost: None,
-            updated_at,
-            identity: None,
+            ..UsageSnapshot::new(updated_at)
         };
         let payload = ProviderPayload {
             provider: provider_id.to_string(),
