@@ -3325,8 +3325,15 @@ mod detection_parity_tests {
         let port = listener.local_addr().expect("address").port();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
-            let mut buffer = [0u8; 4096];
-            assert!(stream.read(&mut buffer).expect("request") > 0);
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("request headers");
+                request.push(byte[0]);
+            }
+            let mut body = [0u8; 2];
+            stream.read_exact(&mut body).expect("request body");
+            assert_eq!(&body, b"{}");
             stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://example.test/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").expect("redirect");
         });
         let agent = build_agent(Duration::from_secs(1)).expect("agent");

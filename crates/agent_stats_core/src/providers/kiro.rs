@@ -1127,7 +1127,7 @@ mod detection_parity_tests {
         let paths = binary_candidates(
             std::path::Path::new("/home/test"),
             Some("/explicit/kiro-cli"),
-            Some(std::ffi::OsStr::new("/first:/second")),
+            Some(&std::env::join_paths(["/first", "/second"]).expect("search path")),
         );
         assert_eq!(
             paths.first(),

@@ -739,7 +739,7 @@ mod tests {
         let info = result.unwrap();
         assert_eq!(info.display_name, "IntelliJ IDEA 2024.3");
         assert!(
-            info.quota_file_path
+            Path::new(&info.quota_file_path)
                 .ends_with("IntelliJIdea2024.3/options/AIAssistantQuotaManager2.xml")
         );
     }
@@ -1425,8 +1425,16 @@ mod detection_parity_tests {
     #[test]
     fn historical_timestamps_match_system_timezone_for_winter_and_summer() {
         for date in ["2026-01-15 12:00:00", "2026-07-15 12:00:00"] {
-            let mut command = std::process::Command::new("date");
-            if cfg!(target_os = "macos") {
+            let mut command = std::process::Command::new(if cfg!(windows) {
+                "powershell.exe"
+            } else {
+                "date"
+            });
+            if cfg!(windows) {
+                command.args(["-NoProfile", "-NonInteractive", "-Command", &format!(
+                    "[DateTimeOffset]::new([DateTime]::SpecifyKind([DateTime]::ParseExact('{date}', 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture), [DateTimeKind]::Local)).ToUnixTimeSeconds()"
+                )]);
+            } else if cfg!(target_os = "macos") {
                 command.args(["-j", "-f", "%Y-%m-%d %H:%M:%S", date, "+%s"]);
             } else {
                 command.args(["-d", date, "+%s"]);

@@ -620,6 +620,7 @@ fn render_glance_strip(summary: &GlanceSummary, now: OffsetDateTime, cx: &App) -
 
 fn render_glance_pill(label: &str, value: &str, cx: &App) -> AnyElement {
     div()
+        .id(gpui::SharedString::from(format!("glance-pill-{label}")))
         .flex()
         .flex_col()
         .gap(px(2.0))

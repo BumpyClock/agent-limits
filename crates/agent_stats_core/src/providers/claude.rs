@@ -1234,6 +1234,8 @@ struct ClaudeCaptureOptions<'a> {
 
 struct ClaudePtySession {
     child: super::process::OwnedPtyChild,
+    // ConPTY pipe clones do not keep the pseudoconsole alive.
+    master: Option<Box<dyn portable_pty::MasterPty + Send>>,
     writer: Box<dyn Write + Send>,
     receiver: mpsc::Receiver<Vec<u8>>,
     reader_thread: Option<thread::JoinHandle<std::io::Result<()>>>,
@@ -1295,6 +1297,7 @@ impl ClaudePtySession {
 
         Ok(Self {
             child,
+            master: Some(pty_pair.master),
             writer,
             receiver,
             reader_thread: Some(reader_thread),
@@ -1636,6 +1639,7 @@ impl ClaudePtySession {
 
     fn shutdown(mut self) -> Result<(), String> {
         let cleanup = self.child.stop();
+        drop(self.master.take());
         let reader = self
             .reader_thread
             .take()
@@ -1652,6 +1656,7 @@ impl Drop for ClaudePtySession {
         if let Err(error) = self.child.stop() {
             log::error!("Claude child cleanup failed: {error}");
         }
+        drop(self.master.take());
         if let Some(reader) = self.reader_thread.take()
             && let Err(error) = super::process::finish_pty_reader(&self.reader_stopped, reader)
         {
@@ -2546,7 +2551,10 @@ fn workspace_trust_keys(screen: &str) -> Option<&'static str> {
     while last + 1 < lines.len() && !lines[last + 1].trim().is_empty() {
         last += 1;
     }
-    let marker = (first..=last).find(|index| lines[*index].contains('❯'))?;
+    let marker = (first..=last).find(|index| {
+        let line = lines[*index].trim_start();
+        line.starts_with('❯') || line.starts_with('>')
+    })?;
     Some(if marker == option {
         "\r"
     } else if marker < option {
@@ -2859,6 +2867,18 @@ mod tests {
 
     #[test]
     fn trust_dialog_keys_follow_selected_option() {
+        assert_eq!(
+            workspace_trust_keys(
+                "Quick safety check:\n  > No, exit\n    Yes, I trust this folder\nEnter to confirm"
+            ),
+            Some("\x1b[B")
+        );
+        assert_eq!(
+            workspace_trust_keys(
+                "Quick safety check:\n    No, exit\n  > Yes, I trust this folder\nEnter to confirm"
+            ),
+            Some("\r")
+        );
         assert_eq!(
             workspace_trust_keys(
                 "Quick safety check:\n❯ 1. Yes, I trust this folder\n  2. No, exit"
@@ -3696,6 +3716,33 @@ Login method: Claude Pro
 #[cfg(test)]
 mod auth_state_tests {
     use super::*;
+
+    #[test]
+    fn pty_session_remains_alive_until_shutdown() {
+        #[cfg(windows)]
+        let (binary, arguments, command) = ("cmd.exe", &["/D", "/Q"][..], "echo pty-lifetime-^o^k");
+        #[cfg(not(windows))]
+        let (binary, arguments, command) = ("/bin/sh", &[][..], "printf 'pty-lifetime-%s\\n' ok");
+        let mut session = ClaudePtySession::start(binary, arguments).expect("start fixture shell");
+        let capture = session
+            .capture(
+                command,
+                ClaudeCaptureOptions {
+                    timeout: Duration::from_secs(5),
+                    idle_timeout: None,
+                    stop_on_substrings: &["pty-lifetime-ok"],
+                    settle_after_stop: Duration::ZERO,
+                    send_enter_every: None,
+                    prompt_tracking: false,
+                    wait_for_prompt: None,
+                },
+            )
+            .expect("capture fixture response");
+        assert!(String::from_utf8_lossy(&capture.output).contains("pty-lifetime-ok"));
+        assert!(session.child.try_wait().expect("child status").is_none());
+        session.shutdown().expect("close terminal and join reader");
+    }
+
     #[cfg(unix)]
     #[test]
     fn pty_filters_inherited_credentials_and_retries_unsupported_flag_once() {
